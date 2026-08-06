@@ -1,5 +1,6 @@
 use crate::database::queries::QueryError;
 use shared::error::InitializationError;
+use shared::vnas::datafeed::CallsignParseError;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -48,10 +49,4 @@ pub enum ControllerParseError {
         #[source]
         source: CallsignParseError,
     },
-}
-
-#[derive(Debug, Error)]
-pub enum CallsignParseError {
-    #[error("callsign must have 2 or 3 parts delimited by an underscore, but found {0}")]
-    IncorrectFormat(usize),
 }

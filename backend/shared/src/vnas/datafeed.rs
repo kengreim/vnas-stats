@@ -1,5 +1,21 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum CallsignParseError {
+    #[error("callsign must have 2 or 3 parts delimited by an underscore, but found {0}")]
+    IncorrectFormat(usize),
+}
+
+pub fn parse_callsign(callsign: &str) -> Result<(&str, Option<&str>, &str), CallsignParseError> {
+    let parts: Vec<&str> = callsign.split('_').collect();
+    match parts.len() {
+        2 => Ok((parts[0], None, parts[1])),
+        3 => Ok((parts[0], Some(parts[1]), parts[2])),
+        other => Err(CallsignParseError::IncorrectFormat(other)),
+    }
+}
 
 pub enum VnasEnvironment {
     Live,
@@ -57,7 +73,7 @@ pub enum PositionType {
     Atct,
 }
 
-#[derive(Serialize, Deserialize, Copy, Clone, Debug)]
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, specta::Type)]
 pub enum UserRating {
     Observer,
     Student1,

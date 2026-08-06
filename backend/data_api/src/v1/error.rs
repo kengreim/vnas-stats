@@ -29,7 +29,7 @@ pub enum ApiError {
     #[error("transparent")]
     TokenRequest(#[from] RequestTokenError<HttpClientError<reqwest::Error>, BasicErrorResponse>),
     #[error(transparent)]
-    VatsimDetailsFetch(#[from] reqwest::Error),
+    UpstreamFetch(#[from] reqwest::Error),
     #[error(transparent)]
     QueryError(#[from] QueryError),
     #[error("service unavailable: {0}")]
@@ -73,11 +73,11 @@ impl IntoResponse for ApiError {
                 ))
                 .into_response()
             }
-            ApiError::VatsimDetailsFetch(e) => {
-                warn!(error = ?e, "failed to fetch VATSIM details");
+            ApiError::UpstreamFetch(e) => {
+                warn!(error = ?e, "failed to fetch data from upstream service");
                 ErrorMessage::from((
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    "VATSIM details request failed",
+                    "upstream request failed",
                 ))
                 .into_response()
             }

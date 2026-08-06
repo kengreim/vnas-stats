@@ -11,11 +11,15 @@ import {
   NavigationMenuTrigger,
 } from "~/components/ui/NavigationMenu";
 import { Link } from "@tanstack/solid-router";
+import dayjs from "dayjs";
 import { DiscordIcon } from "~/components/icons/DiscordIcon.tsx";
 import { GithubIcon } from "~/components/icons/GithubIcon.tsx";
 
 export const TopNavbar = () => {
   const isSmall = createMediaQuery("(max-width: 767px)");
+  const previousMonth = dayjs().subtract(1, "month");
+  const ironMicYear = previousMonth.format("YYYY");
+  const ironMicMonth = String(previousMonth.month() + 1);
 
   return (
     <header class="fixed inset-x-0 top-0 z-50 w-full border-b bg-secondary px-4 backdrop-blur **:no-underline md:px-12">
@@ -27,10 +31,10 @@ export const TopNavbar = () => {
           <LogoButton />
           <Link
             to="/ironmic/$year/$month"
-            params={{ year: "2026", month: "1" }}
+            params={{ year: ironMicYear, month: ironMicMonth }}
             class="font-bold text-primary/50 transition-colors hover:text-primary"
           >
-            January 2026 Iron Mic
+            {previousMonth.format("MMMM YYYY")} Iron Mic
           </Link>
         </div>
         <Show when={!isSmall()}>

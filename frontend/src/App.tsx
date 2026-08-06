@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show, onCleanup } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
@@ -12,8 +12,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/Table";
+import { HoverCard, HoverCardTrigger, HoverCardContent } from "@/components/ui/HoverCard";
+import { ControllerProfileCard } from "~/components/ControllerProfileCard.tsx";
 import { cn } from "~/libs/cn.ts";
 import { useIronMicStatsQuery } from "~/queries/iron-mic";
+import {
+  useActiveControllersQuery,
+  buildActiveControllerLookup,
+} from "~/queries/active-controllers";
 import { Layout } from "~/components/layout/Layout.tsx";
 
 dayjs.extend(utc);
@@ -60,6 +66,26 @@ export default function App() {
   });
 
   const query = useIronMicStatsQuery(start, end, { refetchInterval: REFETCH_INTERVAL });
+
+  const activeCallsigns = createMemo(() => {
+    const ids: string[] = [];
+    (Object.keys(store) as CategoryKey[]).forEach((key) => {
+      for (const item of store[key]) {
+        if (item.isActive) {
+          ids.push(item.id);
+        }
+      }
+    });
+    return ids.sort();
+  });
+
+  const activeControllersQuery = useActiveControllersQuery(activeCallsigns, {
+    refetchInterval: REFETCH_INTERVAL,
+  });
+
+  const activeControllerLookup = createMemo(() =>
+    buildActiveControllerLookup(activeControllersQuery.data ?? []),
+  );
 
   createEffect(() => {
     if (query.dataUpdatedAt) {
@@ -180,15 +206,49 @@ export default function App() {
                             <TableRow>
                               <TableCell class="py-1">{index() + 1}</TableCell>
                               <TableCell class="py-1">
-                                <div
-                                  class={cn("w-fit rounded-md px-2 py-1", {
-                                    "bg-emerald-700 font-bold text-primary-foreground":
-                                      item.isActive,
-                                    "bg-muted text-foreground": !item.isActive,
-                                  })}
+                                <Show
+                                  when={item.isActive && activeControllerLookup()[item.id]}
+                                  fallback={
+                                    <div
+                                      class={cn("w-fit rounded-md px-2 py-1", {
+                                        "bg-emerald-700 font-bold text-primary-foreground":
+                                          item.isActive,
+                                        "bg-muted text-foreground": !item.isActive,
+                                      })}
+                                    >
+                                      {item.prefix}_{item.suffix}
+                                    </div>
+                                  }
                                 >
-                                  {item.prefix}_{item.suffix}
-                                </div>
+                                  {(profiles) => {
+                                    const [open, setOpen] = createSignal(false);
+                                    return (
+                                      <HoverCard open={open()} onOpenChange={setOpen}>
+                                        <HoverCardTrigger
+                                          as="div"
+                                          class="w-fit cursor-pointer rounded-md bg-emerald-700 px-2 py-1 font-bold text-primary-foreground"
+                                          onClick={() => setOpen((prev) => !prev)}
+                                        >
+                                          {item.prefix}_{item.suffix}
+                                        </HoverCardTrigger>
+                                        <HoverCardContent>
+                                          <div class="flex flex-col gap-3">
+                                            <For each={profiles()}>
+                                              {(profile, i) => (
+                                                <>
+                                                  <Show when={i() > 0}>
+                                                    <div class="border-t border-border" />
+                                                  </Show>
+                                                  <ControllerProfileCard profile={profile} />
+                                                </>
+                                              )}
+                                            </For>
+                                          </div>
+                                        </HoverCardContent>
+                                      </HoverCard>
+                                    );
+                                  }}
+                                </Show>
                               </TableCell>
                               <TableCell class="py-1 text-right">
                                 {formatDuration(item.duration)}

@@ -22,6 +22,7 @@ tracing-subscriber.workspace = true
 opentelemetry-appender-tracing.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
+specta.workspace = true
 
 [dev-dependencies]
 reqwest.workspace = true

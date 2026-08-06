@@ -77,6 +77,7 @@ async fn main() -> Result<(), anyhow::Error> {
             standard: standard_http_client,
             no_redirect: no_redirect_http_client,
         },
+        live_datafeed_cache: state::DatafeedCache::new(),
     };
 
     let app = Router::new()

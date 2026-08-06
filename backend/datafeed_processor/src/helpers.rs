@@ -4,15 +4,13 @@ use crate::database::queries::{
     get_or_create_callsign_session, get_or_create_position_session,
     update_callsign_session_last_seen, update_position_session_last_seen,
 };
-use crate::error::{CallsignParseError, ControllerParseError};
+use crate::error::ControllerParseError;
 use chrono::{DateTime, Utc};
-use shared::vnas::datafeed::Controller;
+use shared::vnas::datafeed::{Controller, parse_callsign};
 use sqlx::{Postgres, Transaction};
 use std::collections::{HashMap, HashSet};
 use tracing::{Level, event_enabled, instrument, trace};
 use uuid::Uuid;
-
-type Callsign<'a> = (&'a str, Option<&'a str>, &'a str);
 
 #[derive(Debug, Clone)]
 pub struct ActiveControllerState {
@@ -37,16 +35,6 @@ pub struct ActiveState {
     pub active_callsign_sessions: HashSet<Uuid>,
     pub active_callsign_sessions_map: HashMap<(String, String), Uuid>,
     pub active_position_sessions: HashMap<String, Uuid>,
-}
-
-fn parse_callsign(callsign: &str) -> Result<Callsign<'_>, CallsignParseError> {
-    let parts: Vec<&str> = callsign.split('_').collect();
-    // Direct indexing below is safe because we have already checked the length
-    match parts.len() {
-        2 => Ok((parts[0], None, parts[1])),
-        3 => Ok((parts[0], Some(parts[1]), parts[2])),
-        other => Err(CallsignParseError::IncorrectFormat(other)),
-    }
 }
 
 pub fn login_times_match(a: &DateTime<Utc>, b: &DateTime<Utc>) -> bool {

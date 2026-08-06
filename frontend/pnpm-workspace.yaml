@@ -2,3 +2,6 @@ packages:
   - "."
 ignoredBuiltDependencies:
   - esbuild
+autoInstallPeers: false
+allowBuilds:
+  esbuild: false
