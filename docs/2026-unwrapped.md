@@ -31,10 +31,11 @@ Use one set of tables for every year. Keep lookup keys and report metadata in co
 | `unwrapped.controller_artcc_stats` | `report_id, cid, artcc_id` | Contributions and percentiles within each ARTCC worked |
 | `unwrapped.artcc_stats` | `report_id, artcc_id` | ARTCC statistics, comparisons and display name for that edition |
 | `unwrapped.network_stats` | `report_id` | Aggregate vNAS review |
+| `unwrapped.share_links` | `id` (UUID) | API-managed sharing preferences and token hash for a controller and year. Batch runs leave this table untouched. |
 
 ### Returning to past years
 
-At `/unwrapped`, show the latest **published** year and a year picker. Keep permanent links at `/unwrapped/{year}`, `/unwrapped/{year}/artccs/{id}` and `/unwrapped/{year}/me`. Preserve the selected view when switching years. If the ARTCC or controller has no results that year, offer that year's network recap. Personal history always requires sign-in.
+At `/unwrapped`, show the latest **published** year and a year picker. Keep permanent links at `/unwrapped/{year}`, `/unwrapped/{year}/artccs/{id}` and `/unwrapped/{year}/me`. Preserve the selected view when switching years. If the ARTCC or controller has no results that year, offer that year's network recap. Full personal history always requires sign-in. A personal share link grants access only to the selected fields for one year.
 
 Ship a default theme and shared card components that work for any year. Populate the year from the report and render optional cards only when their fields exist. A new edition can have its own theme without requiring a new page. Keep a 2026 example payload in the frontend tests so new cards and schema changes don't break the archive.
 
@@ -76,7 +77,7 @@ Connect all three views with the same instant. The public story might show **186
 | 3 · Familiar ground | “You spent **42 hours** on OAK_TWR.” Show the top three callsign groups by time and the number of distinct primary positions worked. | “**OAK_TWR** had **1,208 hours** of staffing.” Show the top three callsign groups by time staffed. |
 | 4 · The rhythm | “August was your busiest month, with **24 hours** on frequency.” Draw twelve monthly bars. | “On August 14, ZOA logged **96 controller-hours** in one day.” Highlight the busiest day on the calendar. |
 | 5 · Biggest crew | “You were there.” Highlight the viewer's interval on a short staffing timeline around their personal peak. | “**18 controllers** were on position together at **23:42Z on August 14**.” Use the same timeline without the viewer's interval. |
-| 6 · Sign-off | One portrait image with total time, days, top callsign group and biggest crew. Offer **Save image**, **Replay** and **See ZOA's year**. | One portrait image with controller count, controller-hours, staffed hours and peak crew. Offer **Save image**, **Copy ARTCC link** and **See my year**. |
+| 6 · Sign-off | One portrait image with total time, days, top callsign group and biggest crew. Offer **Share my Unwrapped**, **Save image**, **Replay** and **See ZOA's year**. | One portrait image with controller count, controller-hours, staffed hours and peak crew. Offer **Save image**, **Copy ARTCC link** and **See my year**. |
 
 ### Percentile comparisons
 
@@ -112,6 +113,22 @@ Use a dark radar scope, thin range rings and bright data tags. Reveal each figur
 Keep the story self-paced. Support tap, visible Back and Next buttons, keyboard navigation, a progress indicator, reduced motion and a readable full summary. Design for a phone first. Keep labels and numbers legible in a Discord thumbnail.
 
 Generate the controller's image in the browser from a short list of approved fields. Show a preview before download. Leave out names, CIDs, exact shift times and private links. Offer a text equivalent for sharing. ARTCC and vNAS recaps get public permalinks.
+
+### Personal share links
+
+All vNAS and ARTCC reviews are public without login or membership checks. Personal reviews start private. A controller can sign in through VATSIM Connect and publish a limited view of their own recap. Anyone with the link can open or forward it without signing in. There is no public controller directory or lookup by CID.
+
+1. **Choose and preview.** Offer total time, active days, favorite positions, percentiles and achievements. Leave name, CID and detailed activity calendar off by default. Show exactly what recipients will see before creation. Keep exact shift times, private overlays and account controls out of shared views. Saving an image alone never creates a link.
+2. **Create and copy.** Issue one active link per controller per year at `/unwrapped/{year}/share/{token}`. Show the full URL once, with a copy button. Links have no default expiry. Explain that a corrected edition can change the numbers shown.
+3. **Manage.** Let owners review settings, edit visible fields, replace a lost link or revoke it. Edits keep the URL. Replacement invalidates the old URL. Revocation stops subsequent requests, but copies already downloaded and third-party previews may persist.
+
+**Storage and retrieval**
+
+- The API stores `id`, `cid`, `year`, unique `token_hash`, `visibility_settings` (JSONB), `created_at`, `updated_at`, nullable `expires_at` and nullable `revoked_at` in PostgreSQL. Generate an opaque, cryptographically random URL-safe token and persist only its hash. Never log raw tokens or send share URLs to analytics.
+- Enforce one unrevoked row per `(cid, year)` with a partial unique index. Retire expired rows before reissuing. Replace a link by revoking the prior row and creating the new one in a single transaction.
+- On each read, match the token hash and year, verify the link is active, then load that CID's results from the year's current published report. A correction or rollback keeps the link valid. Unknown, wrong-year, revoked, expired and unavailable shares all return the same unavailable response.
+- Build a separate shared response on the server using only the approved fields. Store explicit field selections so new statistics stay hidden until selected. Apply those rules to nested data, captions, downloads and previews. Use the same filtering for the owner's preview.
+- Keep share pages out of search indexes and omit referrers. If adding Discord previews, render Open Graph metadata on the server or at the edge from the filtered response. Review the [privacy policy](../frontend/src/components/Privacy.tsx) before enabling sharing.
 
 ## What counts
 
@@ -164,7 +181,8 @@ The repository supports this design. Production completeness and mapping accurac
 | 2 · Build the report | Add a repeatable Rust batch command with PostgreSQL queries. Accept year and cutoff. Produce annual vNAS, ARTCC and CID results, then compute peer comparisons. Store the cutoff, calculation version and data quality notes. | A second run against the same input produces identical stats. A new version can be validated before switching all three views together. No request scans a year of sessions. |
 | 3 · Serve all three views | Extend the [Axum router](../backend/data_api/src/v1/router.rs) with the endpoints below. Verify VATSIM Connect from the deployed frontend through the callback and back to the recap. | Logged-out users can explore vNAS and ARTCCs. Signing out and signing in as another controller never shows the previous recap. |
 | 4 · Build the cards | Add Solid routes in [router.tsx](../frontend/src/router.tsx), TanStack Query hooks, a shared story component, comparison details, summary and image export. Link from the home page and navigation. | All three paths work on mobile and desktop. Check keyboard flow, reduced motion, long labels, a missing year, expired login and image readability in Discord. |
-| 5 · Publish | Recompute after year-end, reconcile, review outliers and verify public responses and images. Publish the approved version and keep the previous version available for rollback. | Public links work without login. Sample personal cards match the approved report. Aggregate story completions and image saves can be counted without collecting CIDs. |
+| 5 · Enable sharing | Add link storage, owner controls, preview and the shared view. | A signed-out recipient sees only the selected fields. Replacing or revoking a link stops access through the old URL. |
+| 6 · Publish | Recompute after year-end, reconcile, review outliers and verify public responses and images. Publish the approved version and keep the previous version available for rollback. | Public links work without login. Sample personal cards match the approved report. Aggregate story completions and image saves can be counted without collecting CIDs. |
 
 ### API and access
 
@@ -175,15 +193,26 @@ The repository supports this design. Production completeness and mapping accurac
 | `/v1/unwrapped/{year}/artccs` | Public | Published ARTCC IDs and names for the picker |
 | `/v1/unwrapped/{year}/artccs/{id}` | Public | Aggregate values, ARTCC comparisons, presence at the vNAS peak and staffing timeline, with an optional published peak selector |
 | `/v1/unwrapped/{year}/me` | Signed-in controller | Personal values, comparisons, presence at the vNAS peak, highlight variant and related ARTCC link, using only the CID from the [server session](../backend/data_api/src/v1/session.rs) |
+| `/v1/unwrapped/{year}/share/{token}` | Anyone with the link | Selected personal fields for that year only |
+| `/v1/unwrapped/{year}/me/shares` | Signed-in owner | Share IDs, status, dates and settings, excluding tokens and hashes |
+
+Use these operations under `/v1/unwrapped/{year}/me/shares`. Authenticate every request, derive the CID from the session, scope each lookup to that CID and year, and protect writes against cross-site requests.
+
+| Method and path relative to the year | Action |
+| --- | --- |
+| `POST /me/shares` | Create a link for a published personal recap. Require an explicit replacement request with the current share ID to rotate an active link. Return the URL once. |
+| `PATCH /me/shares/{id}` | Update the approved fields for an active link. |
+| `DELETE /me/shares/{id}` | Revoke the link. |
 
 For each eligible comparison return the metric, scope, optional ARTCC ID, group size, percentile when available, rank and tie count. Keep peer-level controller data out of all responses.
 
-Return typed values in seconds and UTC timestamps, plus report year, cutoff and version. Distinguish an unpublished year, unknown ARTCC, unauthorized request and a signed-in user with no eligible time. Cache public data by version. Use `private, no-store` for the personal response and clear personal query state on logout.
+Return typed values in seconds and UTC timestamps, plus report year, cutoff and version. Distinguish an unpublished year, unknown ARTCC, unauthorized request and a signed-in user with no eligible time. Cache public aggregate data by version. Use `private, no-store` for personal reviews, share management and token-based responses. Clear personal query state on logout.
 
-The [API](../backend/data_api/src/main.rs) currently allows wildcard origins and the [Iron Mic fetch](../frontend/src/queries/iron-mic.ts) is public. For sign-in, use a same-origin proxy or explicitly allow the frontend origin with credentials and send cookies on private requests. Verify HTTPS cookie settings, login return path and logout. Public responses should contain only aggregate fields. Suppress small-group breakdowns that would reveal an individual's activity.
+The [API](../backend/data_api/src/main.rs) currently allows wildcard origins and the [Iron Mic fetch](../frontend/src/queries/iron-mic.ts) is public. For sign-in, use a same-origin proxy or explicitly allow the frontend origin with credentials and send cookies on private requests. Verify HTTPS cookie settings, login return path and logout. Keep vNAS and ARTCC responses aggregate-only. Suppress small-group breakdowns that would reveal an individual's activity.
 
 ### Release tests and scope
 
+- Test anonymous access, a second account attempting to manage another controller's link, concurrent creation, edits, replacement, revocation, expiry and wrong-year requests. Verify that republishing updates approved values without exposing new fields. Inspect the response, rendered cards, image and metadata for hidden values.
 - Rehearse a second year before the first launch. Publish a test 2026 report, generate a private 2027 preview, then publish and roll back a 2027 correction. Verify that 2026 links, totals and rankings never change, the picker excludes previews, and a 2028 run includes February 29.
 - Test crossing New Year's in both directions, UTC midnight, open sessions, observer-only activity, overlapping duplicates, position changes, same-instant relief, feed gaps, retired positions, unresolved IDs, visits to two ARTCCs and ties.
 - Test tied leaders, all-equal values, one peer, the 19/20 controller threshold, an ARTCC visitor whose global and local hours differ, and ARTCC peaks at different times. Verify that sign-ins never change the rankings.
