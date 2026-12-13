@@ -1,0 +1,192 @@
+# vNAS Stats · Unwrapped
+
+**Working title for the experience — 2026 on Frequency**
+
+Give every controller a moment they remember, every ARTCC a story its members can tell together and everyone a way to see what the entire vNAS community achieved.
+
+> **You were there.** On August 14 at 23:42Z, you were on OAK_TWR with 17 other controllers across ZOA. That was ZOA's biggest crew of 2026.
+
+The controller can open ZOA's public story at that moment. A friend following the public link sees the staffing peak and can sign in to find their own moment. No participant list is needed. All numbers, dates and activity in these examples are fictional.
+
+## An annual feature, starting in 2026
+
+Use the **year** to identify the edition people open and a **report ID** to identify the exact batch of statistics behind it. A second run for 2026 produces a new candidate for 2026. A run for 2027 leaves the 2026 edition alone.
+
+### Generating and publishing an edition
+
+1. Run the proposed Rust binary with `unwrapped_processor --year 2027`. Use the same command for December rehearsals and the final run in January 2028. Set an optional `--cutoff` for a repeatable preview. Compute the year boundaries from January 1 UTC of consecutive years, including February 29 automatically.
+2. End the report at the earliest of the next year boundary, the requested cutoff, now and the latest processed feed timestamp. Reject an empty window. Store the actual cutoff and mark partial reports as previews. Only a complete window is eligible for final publication, subject to the coverage checks below.
+3. Read the source data once per batch from a consistent snapshot. Compute all three views and their percentiles, write a new report to PostgreSQL and exit. Generation never changes what the public sees.
+4. After validation, publish by switching one year's report ID in a single transaction. This promotes controller, ARTCC and network results together. Corrections follow the same process. Roll back by pointing that year at its previous approved report. Keep published revisions and retire unused previews separately.
+
+### Database layout
+
+Use one set of tables for every year. Keep lookup keys and report metadata in columns. Store each view's typed statistics payload in JSONB. Keep story copy, card order and visual themes in the frontend.
+
+| Proposed table | Key | Contents |
+| --- | --- | --- |
+| `unwrapped.reports` | `report_id` | Year, UTC start and cutoff, generation time, completion and validation state, calculation version, payload schema version, mapping snapshot reference and coverage notes |
+| `unwrapped.publications` | `year` | One selected report ID per published year. A composite foreign key on year and report ID ensures the report belongs to that year. |
+| `unwrapped.controller_stats` | `report_id, cid` | Personal totals, network percentiles and shared moments |
+| `unwrapped.controller_artcc_stats` | `report_id, cid, artcc_id` | Contributions and percentiles within each ARTCC worked |
+| `unwrapped.artcc_stats` | `report_id, artcc_id` | ARTCC statistics, comparisons and display name for that edition |
+| `unwrapped.network_stats` | `report_id` | Aggregate vNAS review |
+
+### Returning to past years
+
+At `/unwrapped`, show the latest **published** year and a year picker. Keep permanent links at `/unwrapped/{year}`, `/unwrapped/{year}/artccs/{id}` and `/unwrapped/{year}/me`. Preserve the selected view when switching years. If the ARTCC or controller has no results that year, offer that year's network recap. Personal history always requires sign-in.
+
+Ship a default theme and shared card components that work for any year. Populate the year from the report and render optional cards only when their fields exist. A new edition can have its own theme without requiring a new page. Keep a 2026 example payload in the frontend tests so new cards and schema changes don't break the archive.
+
+### What becomes possible in 2027
+
+> “You controlled on 18 more days than in 2026.”
+>
+> “ZOA added 240 staffed hours compared with last year.”
+
+Compare the same CID, stable ARTCC or whole network across consecutive published full years. The API can read two stored results and subtract compatible measures without querying sessions. Confirm comparable coverage, metric definitions and ARTCC boundaries first. Use percentage points for changes in coverage rates. Treat an absent prior result as unknown and skip percentage growth from a zero baseline. Keep each year's percentile tied to its original peer group.
+
+For future accuracy, capture the feed's ARTCC and facility IDs on new controller intervals, splitting intervals when attribution changes. Keep the historical mapping fallback for older records. This allows a position to move between facilities without rewriting the prior year's story.
+
+## Three ways into 2026
+
+Make `/unwrapped/2026` the public **Year in vNAS**. Offer **See my year** through VATSIM Connect and **Explore an ARTCC** through a public picker searchable by ID or name from the first screen. Someone arriving from an ARTCC's Discord can go straight to that ARTCC.
+
+### The year in vNAS
+
+Open with the most controllers ever on position together during 2026. Then pull back to show how many people made the year possible. Scope every claim to the live vNAS feed. Other VATSIM activity falls outside this review.
+
+| Card | Story and visualization |
+| --- | --- |
+| 1 · One moment | “At 01:14Z on October 17, **186 controllers** were on position across **21 ARTCCs**.” Plot a one-hour staffing timeline and show each ARTCC's count at that exact instant. |
+| 2 · Everyone who showed up | Reveal unique controllers, total controller-hours and the number of distinct primary positions staffed during the year. Count a visitor just once across vNAS. |
+| 3 · A day in vNAS | A 24-hour UTC chart answers “When do the scopes light up?” For each hour of the clock, divide controller-seconds by observed seconds across the year. Mark the hour with the highest average crew. |
+| 4 · The busiest day | Highlight the UTC day with the most controller-hours on a year calendar. Show how many distinct controllers worked that day. The day with the largest total can differ from the instant with the largest crew. |
+| 5 · Across the country | Show each ARTCC's share of vNAS controller-hours. Tap a row to open its story. Show unattributed time separately so the shares reconcile. |
+| 6 · Your turn | A downloadable public summary with headcount, controller-hours and peak crew. Offer **Copy vNAS link**, **Explore an ARTCC** and **See my year**. |
+
+Connect all three views with the same instant. The public story might show **186** controllers, ZOA's card might say **“14 of them were here”**, and an eligible controller might see **“You were one of the 186.”** Keep the last message in the private recap. Show an ARTCC's own annual peak separately if it happened at another time.
+
+### Controller and ARTCC stories
+
+| Card | Controller | ARTCC |
+| --- | --- | --- |
+| 1 · First check-in | “Your year started on OAK_TWR on January 4.” Use the first recorded position in the year. | “214 controllers staffed ZOA this year.” Include everyone who worked a position there, including visitors. |
+| 2 · Time on frequency | “You controlled for **126h 18m** across **63 days**.” Reveal the active days on a calendar. | “Together you put in **12,480 controller-hours**. Someone was on position for **4,102 hours**.” Show how simultaneous shifts overlap. |
+| 3 · Familiar ground | “You spent **42 hours** on OAK_TWR.” Show the top three callsign groups by time and the number of distinct primary positions worked. | “**OAK_TWR** had **1,208 hours** of staffing.” Show the top three callsign groups by time staffed. |
+| 4 · The rhythm | “August was your busiest month, with **24 hours** on frequency.” Draw twelve monthly bars. | “On August 14, ZOA logged **96 controller-hours** in one day.” Highlight the busiest day on the calendar. |
+| 5 · Biggest crew | “You were there.” Highlight the viewer's interval on a short staffing timeline around their personal peak. | “**18 controllers** were on position together at **23:42Z on August 14**.” Use the same timeline without the viewer's interval. |
+| 6 · Sign-off | One portrait image with total time, days, top callsign group and biggest crew. Offer **Save image**, **Replay** and **See ZOA's year**. | One portrait image with controller count, controller-hours, staffed hours and peak crew. Offer **Save image**, **Copy ARTCC link** and **See my year**. |
+
+### Percentile comparisons
+
+Put one comparison under the relevant card and offer **See all comparisons** in the summary. Let the viewer inspect the metric, comparison group, group size and tie rule. Use a strip of 100 dots for large groups and one dot per ARTCC for small groups. Keep personal comparisons off the share image unless the controller selects one.
+
+| View | Compare against | Measures | Illustrative copy |
+| --- | --- | --- | --- |
+| Controller across vNAS | All distinct CIDs with positive eligible time in 2026, including people who never open their recap | Total controlling time and active UTC days | “You controlled on more days than 92% of other vNAS controllers.” |
+| Controller within an ARTCC | Everyone who staffed that ARTCC, including visitors. Default to the ARTCC where the viewer spent the most time. | Hours worked **in that ARTCC** for everyone in the comparison | “Your 84 hours at ZOA put you in the 88th percentile for time worked there.” |
+| ARTCC across vNAS | Each ARTCC with positive attributed time and reliable data for the same reporting window, weighted equally | Staffed hours, controller-hours and peak simultaneous controllers | “ZOA ranked 3rd of 21 ARTCCs for staffed hours, ahead of 90% of the others.” |
+
+Lead the controller story with the stronger of time and active days, naming the metric. Lead the ARTCC story with staffed hours and its exact rank. Include the percentile in the detail view because a single rank can move it by several points. Describe participation and staffing only. ARTCC size, demand and position mix vary. Avoid a composite performance score.
+
+**Calculation**
+
+1. Build one row per subject per comparison group before ranking. Use unrounded values and the same published report version for all peers. Exclude missing measurements. A controller working at two ARTCCs has one global row and one local row in each.
+2. Define the percentile as the share of **other** subjects with a strictly lower value. For group size `N` including the subject and `L` lower values, display `floor(100 × L / (N − 1))`. Compute from integer counts using ascending SQL `rank() - 1` for `L`. Equal values receive the same percentile. For the descending rank, use one plus the number of higher values and label ties.
+3. For example, 18 lower values among 20 other ARTCCs gives 90%. If two ARTCCs tie for third with 17 below them, both get 85%. If everyone ties, show the shared value without a percentile. Use “highest” for a sole leader. Avoid translating a percentile directly to a “top X%” badge when a tie straddles the cutoff.
+4. As a starting product choice, show controller percentiles only for groups of at least 20 people. For ARTCC groups of 2–9, show rank alone. Skip comparisons with no peers. Keep the raw achievement as the headline when neither personal metric is above the median. All eligible comparisons remain available in the details.
+
+### Make the highlight work for everyone
+
+- **Matched the ARTCC peak** — Use “You were there” if the viewer's biggest crew matched that ARTCC's maximum. Link to the matching peak, even if the public recap defaults to a different tie.
+- **Worked a different shift** — “Your biggest crew was at ZOA. You and 11 others were on together.” Link to the ARTCC recap without implying the viewer was present at its annual peak.
+- **Only worked solo** — Celebrate their most active day or a return to a familiar position. Skip the crew comparison.
+- **Very little activity** — For one day, combine the first position, time and a thank-you into a short recap. Omit repetitive superlatives. Even a single short shift gets a card.
+- **No recorded controlling time** — Explain the UTC window and observer exclusion, offer the ARTCC picker and a way to report missing data. Distinguish this from a failed request or an unpublished year.
+
+### Presentation and sharing
+
+Use a dark radar scope, thin range rings and bright data tags. Reveal each figure like a strip sliding into place. For the peak, use a real step chart of staffing counts with a marked instant and a plain-language caption. Avoid simulated aircraft tracks that could be mistaken for traffic data.
+
+Keep the story self-paced. Support tap, visible Back and Next buttons, keyboard navigation, a progress indicator, reduced motion and a readable full summary. Design for a phone first. Keep labels and numbers legible in a Discord thumbnail.
+
+Generate the controller's image in the browser from a short list of approved fields. Show a preview before download. Leave out names, CIDs, exact shift times and private links. Offer a text equivalent for sharing. ARTCC and vNAS recaps get public permalinks.
+
+## What counts
+
+Use one set of eligible intervals to calculate all three stories. Publish a short “How we counted” explanation with each recap.
+
+| Measure | Proposed rule |
+| --- | --- |
+| Reporting window | Use UTC, as Iron Mic does. Include January 1 of the requested year and exclude the report cutoff. Count only the portion of each session inside the window, even when it crosses a year boundary. |
+| Eligible time | Select overlapping `controller_sessions.active_span` rows with `is_observer = false`. Clip using `start_time` and `end_time`, capping open rows at the last confirmed observation (`last_seen`) and the report cutoff. Drop zero or negative spans. Exclude confirmed feed outages. |
+| Personal totals | Merge overlaps per CID. Split at UTC midnight to count distinct active dates and assign actual time to each day and month. Rank on unrounded durations. Display positive durations below a minute as “<1m”. |
+| ARTCC attribution | Count time where the controller worked, regardless of roster. Use the primary position only. Match `controller_sessions.primary_position_id` to `facility_positions.id`, then `facility_positions.facility_id` to `facilities.id`. Read `facilities.root_artcc_id`. Include retired positions. Keep unresolved time in personal totals and report it separately in the audit. |
+| Controller-hours | Within an ARTCC, add each distinct controller's time. Count each CID once in that ARTCC's annual headcount. Someone who visited two ARTCCs counts in both. |
+| Staffed hours | Merge overlapping intervals across everyone in the ARTCC. Count each instant once if any eligible primary position was staffed. This says nothing about how much airspace was covered. |
+| Callsign groups | Join via `callsign_session_id` and use `prefix_suffix`, so split callsigns roll up together. Personal rankings use the controller's duration. ARTCC rankings use the union of intervals for each group within that ARTCC. Use full eligible data, independent of Iron Mic's leaderboard limit and contest exclusions. |
+| First position | Use the earliest eligible interval. Show the recorded group or a verified position label. For a carry-in from December, say “You were already on position when 2026 began.” |
+| Biggest crew | Count simultaneous distinct CIDs within one ARTCC, including the viewer. Use half-open intervals so a relief at exactly the same timestamp never adds an extra controller. Label this as a staffing peak. |
+
+Suppose A works 20:00–22:00Z and B works 21:00–23:00Z in the same ARTCC. That's 4 controller-hours, 3 staffed hours, and a peak of 2 from 21:00–22:00Z. If C relieves A at 22:00Z, the peak remains 2.
+
+### Calculating the shared moment
+
+1. Merge intervals per ARTCC and CID. Resolve conflicting simultaneous assignments before publication. Add a +1 at each start and a −1 at each end. Sum changes at identical timestamps before computing a running count per ARTCC.
+2. Record each positive-duration interval at the maximum. Show the earliest peak by default on the public page. For each controller, find the highest staffing count during their own intervals across all ARTCCs. Break ties by preferring an ARTCC peak, then the earliest instant, then ARTCC ID. For other cards use earliest date or alphabetical ID to break ties.
+3. Compare the viewer's peak to that ARTCC's maximum. Use the stronger “You were there” copy only for an exact match. Keep the viewer's position and time overlay private. A public link can reference a published peak by its ordinal within the year, without a CID or personal timestamp.
+4. Render 30 minutes on each side from aggregate counts, clipping at year boundaries and marking missing observations. If the timeline is too costly for launch, keep the peak number, date and caption.
+
+### Calculating the vNAS peak
+
+Run the same count across all eligible intervals merged per CID, including time with unresolved ARTCC mappings. Choose the earliest instant at the maximum. Count the distinct CIDs in each ARTCC **at that instant** and keep an unattributed bucket. Adding each ARTCC's annual maximum would mix different moments. For the private “You were there” message, require the viewer's eligible interval to contain the featured instant.
+
+Use [activity snapshots](../backend/shared/migrations/20251210212628_add_active_stats.sql) to cross-check timing and coverage. The [processor](../backend/datafeed_processor/src/main.rs) records counts of active sessions without a separate observer filter. Recompute headline figures from the eligible intervals so all three stories use the same definition. Count observed periods with no controllers as zero in the hourly chart and exclude missing observations from the denominator.
+
+## Check the data before committing to the cards
+
+The repository supports this design. Production completeness and mapping accuracy still need measurement.
+
+- **Coverage.** Check `datafeed_payloads.updated_at` and `session_activity_stats.observed_at` by month. Identify the normal cadence, missing days, long gaps and sessions that span outages. The [processor](../backend/datafeed_processor/src/main.rs) closes a missing controller at the next feed timestamp, so gaps can inflate totals. Document any missing periods. Withhold affected records such as a peak if the data cannot support them.
+- **Historical ARTCCs.** The [feed](../backend/shared/src/vnas/datafeed.rs) carries `artcc_id`, but [controller sessions](../backend/shared/migrations/20250325162010_initial_create.sql) don't store it. The [updater](../backend/artcc_updater/src/main.rs) maintains a [facility directory](../backend/shared/migrations/20250327090000_create_facilities.sql), without a dated assignment history. Measure unmapped hours by month and position. Compare a sample of mapped positions across months against retained compressed feed payloads, prioritizing peaks, retired positions and high-hour IDs. Resolve exceptions with dated overrides from the feed. Freeze the verified mapping with the report.
+- **Session meaning.** A reconnect or primary position change can create a new row. The [update query](../backend/datafeed_processor/src/database/queries.rs) can overwrite observer status and the connected callsign. Check examples against the feed before attributing time. Avoid claims about login counts, uninterrupted shifts or exact callsign changes.
+- **Reconciliation.** Compare person-hours across all ARTCCs plus unresolved time to all eligible personal time. Verify staffed hours never exceed controller-hours or the reporting window, and every personal crew size is at most the corresponding ARTCC peak. Check the share of controllers who would get each highlight variant.
+- **Network and peer checks.** Verify that the ARTCC counts plus unattributed controllers at the featured instant equal the network peak. Verify that vNAS headcount equals the number of distinct eligible CIDs and the size of the global controller comparison group. Check how the distribution changes when short visits are included. Publish group sizes and any exclusions in “How we counted.”
+
+## Delivery plan
+
+**Proposed release — early January 2027.** Use December for a private rehearsal with a clearly labeled cutoff. Publish the full year once the processor has passed midnight UTC on January 1 and the checks below pass.
+
+| Order | Work | Ready when |
+| --- | --- | --- |
+| 1 · Prove the story | Audit all months collected so far. Reconstruct the vNAS peak, an ARTCC's contribution and a consenting tester's personal recap. Also try a visitor and a single-shift controller. | The counts agree with the source feed. A tester can explain both hours figures and identify who is in each comparison group. |
+| 2 · Build the report | Add a repeatable Rust batch command with PostgreSQL queries. Accept year and cutoff. Produce annual vNAS, ARTCC and CID results, then compute peer comparisons. Store the cutoff, calculation version and data quality notes. | A second run against the same input produces identical stats. A new version can be validated before switching all three views together. No request scans a year of sessions. |
+| 3 · Serve all three views | Extend the [Axum router](../backend/data_api/src/v1/router.rs) with the endpoints below. Verify VATSIM Connect from the deployed frontend through the callback and back to the recap. | Logged-out users can explore vNAS and ARTCCs. Signing out and signing in as another controller never shows the previous recap. |
+| 4 · Build the cards | Add Solid routes in [router.tsx](../frontend/src/router.tsx), TanStack Query hooks, a shared story component, comparison details, summary and image export. Link from the home page and navigation. | All three paths work on mobile and desktop. Check keyboard flow, reduced motion, long labels, a missing year, expired login and image readability in Discord. |
+| 5 · Publish | Recompute after year-end, reconcile, review outliers and verify public responses and images. Publish the approved version and keep the previous version available for rollback. | Public links work without login. Sample personal cards match the approved report. Aggregate story completions and image saves can be counted without collecting CIDs. |
+
+### API and access
+
+| Proposed GET path | Audience | Returns |
+| --- | --- | --- |
+| `/v1/unwrapped/years` | Public | Published years and their current report versions, newest year first |
+| `/v1/unwrapped/{year}/vnas` | Public | Network totals, featured peak and its ARTCC breakdown, hourly profile, busiest day and ARTCC shares |
+| `/v1/unwrapped/{year}/artccs` | Public | Published ARTCC IDs and names for the picker |
+| `/v1/unwrapped/{year}/artccs/{id}` | Public | Aggregate values, ARTCC comparisons, presence at the vNAS peak and staffing timeline, with an optional published peak selector |
+| `/v1/unwrapped/{year}/me` | Signed-in controller | Personal values, comparisons, presence at the vNAS peak, highlight variant and related ARTCC link, using only the CID from the [server session](../backend/data_api/src/v1/session.rs) |
+
+For each eligible comparison return the metric, scope, optional ARTCC ID, group size, percentile when available, rank and tie count. Keep peer-level controller data out of all responses.
+
+Return typed values in seconds and UTC timestamps, plus report year, cutoff and version. Distinguish an unpublished year, unknown ARTCC, unauthorized request and a signed-in user with no eligible time. Cache public data by version. Use `private, no-store` for the personal response and clear personal query state on logout.
+
+The [API](../backend/data_api/src/main.rs) currently allows wildcard origins and the [Iron Mic fetch](../frontend/src/queries/iron-mic.ts) is public. For sign-in, use a same-origin proxy or explicitly allow the frontend origin with credentials and send cookies on private requests. Verify HTTPS cookie settings, login return path and logout. Public responses should contain only aggregate fields. Suppress small-group breakdowns that would reveal an individual's activity.
+
+### Release tests and scope
+
+- Rehearse a second year before the first launch. Publish a test 2026 report, generate a private 2027 preview, then publish and roll back a 2027 correction. Verify that 2026 links, totals and rankings never change, the picker excludes previews, and a 2028 run includes February 29.
+- Test crossing New Year's in both directions, UTC midnight, open sessions, observer-only activity, overlapping duplicates, position changes, same-instant relief, feed gaps, retired positions, unresolved IDs, visits to two ARTCCs and ties.
+- Test tied leaders, all-equal values, one peer, the 19/20 controller threshold, an ARTCC visitor whose global and local hours differ, and ARTCC peaks at different times. Verify that sign-ins never change the rankings.
+- Launch with totals, the shared moment and downloadable summaries for all three views. Include global controller percentiles and ARTCC staffed-hours comparisons first. Add local comparisons, top callsigns and rhythm cards once the data checks pass. If time is tight, trim animation and charts first.
+- Save extra ideas for later releases. A **longest relay** could celebrate continuous staffing across several controllers on one callsign. **Iron Mic highlights** could link to past monthly results using the competition's own rules. Only compare years after confirming comparable coverage.
+- Leave out aircraft counts, named events, training milestones, roster membership and named teammate rankings. The first release can tell its story using recorded staffing alone.
