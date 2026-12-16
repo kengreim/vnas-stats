@@ -85,13 +85,15 @@ Put one comparison under the relevant card and offer **See all comparisons** in 
 
 | View | Compare against | Measures | Illustrative copy |
 | --- | --- | --- | --- |
-| Controller across vNAS | All distinct CIDs with positive eligible time in 2026, including people who never open their recap | Total controlling time and active UTC days | “You controlled on more days than 92% of other vNAS controllers.” |
-| Controller within an ARTCC | Everyone who staffed that ARTCC, including visitors. Default to the ARTCC where the viewer spent the most time. | Hours worked **in that ARTCC** for everyone in the comparison | “Your 84 hours at ZOA put you in the 88th percentile for time worked there.” |
+| Controller across vNAS | All distinct CIDs with at least one hour of eligible time across vNAS in 2026, including people who never open their recap | Total controlling time and active UTC days | “You controlled on more days than 92% of other vNAS controllers with at least an hour on position.” |
+| Controller within an ARTCC | Everyone with at least one eligible hour in that ARTCC, including visitors. Default to the ARTCC where the viewer spent the most time. | Hours worked **in that ARTCC** for everyone in the comparison | “Your 84 hours at ZOA put you in the 88th percentile for time worked there.” |
 | ARTCC across vNAS | Each ARTCC with positive attributed time and reliable data for the same reporting window, weighted equally | Staffed hours, controller-hours and peak simultaneous controllers | “ZOA ranked 3rd of 21 ARTCCs for staffed hours, ahead of 90% of the others.” |
 
 Lead the controller story with the stronger of time and active days, naming the metric. Lead the ARTCC story with staffed hours and its exact rank. Include the percentile in the detail view because a single rank can move it by several points. Describe participation and staffing only. ARTCC size, demand and position mix vary. Avoid a composite performance score.
 
 **Calculation**
+
+Apply the 3,600-second minimum to cumulative unrounded time per comparison group. Controllers below the threshold still get a recap and contribute to headcounts, staffing peaks and totals. For example, 40 minutes at ZOA and 30 at ZLA qualifies someone for the network comparison only. The minimum applies only to controller percentiles.
 
 1. Build one row per subject per comparison group before ranking. Use unrounded values and the same published report version for all peers. Exclude missing measurements. A controller working at two ARTCCs has one global row and one local row in each.
 2. Define the percentile as the share of **other** subjects with a strictly lower value. For group size `N` including the subject and `L` lower values, display `floor(100 × L / (N − 1))`. Compute from integer counts using ascending SQL `rank() - 1` for `L`. Equal values receive the same percentile. For the descending rank, use one plus the number of higher values and label ties.
@@ -136,10 +138,13 @@ Use one set of eligible intervals to calculate all three stories. Publish a shor
 
 | Measure | Proposed rule |
 | --- | --- |
-| Reporting window | Use UTC, as Iron Mic does. Include January 1 of the requested year and exclude the report cutoff. Count only the portion of each session inside the window, even when it crosses a year boundary. |
-| Eligible time | Select overlapping `controller_sessions.active_span` rows with `is_observer = false`. Clip using `start_time` and `end_time`, capping open rows at the last confirmed observation (`last_seen`) and the report cutoff. Drop zero or negative spans. Exclude confirmed feed outages. |
+| Reporting window | Start the first edition at 2026-01-01 00:00:00Z, inclusive. Stop at the report cutoff, exclusive. Count only the portion of each session inside the window, even when it crosses a year boundary. |
+| Eligible controllers | Include active students, instructors and visiting controllers regardless of rating or home ARTCC. Exclude rows marked `is_observer` and any ATIS connections. Any positive eligible time earns a review. |
+| ATIS | The schema has no dedicated ATIS flag. Check for a case-insensitive `ATIS` suffix in `callsign_sessions.suffix` or a final `_ATIS` segment in `controller_sessions.connected_callsign`. Count matches in the audit and exclude them from all views. |
+| Session boundaries | Use the intervals from the [existing processor](../backend/datafeed_processor/src/main.rs). A change in login time or primary position starts a new session. Inactivity or disappearance closes the previous session. Preserve short reconnects as separate sessions. Never fill gaps between them. |
+| Eligible time | Select overlapping `controller_sessions.active_span` rows, including completed sessions. Clip using `start_time` and `end_time`, capping open rows at the last confirmed observation (`last_seen`) and the report cutoff. Drop zero or negative spans. Preserve the processor's handling of short feed interruptions. Investigate longer gaps before adjusting totals. |
 | Personal totals | Merge overlaps per CID. Split at UTC midnight to count distinct active dates and assign actual time to each day and month. Rank on unrounded durations. Display positive durations below a minute as “<1m”. |
-| ARTCC attribution | Count time where the controller worked, regardless of roster. Use the primary position only. Match `controller_sessions.primary_position_id` to `facility_positions.id`, then `facility_positions.facility_id` to `facilities.id`. Read `facilities.root_artcc_id`. Include retired positions. Keep unresolved time in personal totals and report it separately in the audit. |
+| ARTCC attribution | Include every ARTCC and facility, including retired positions and `SJU_APP`. Attribute time to the primary position worked, regardless of roster changes. Match `controller_sessions.primary_position_id` to `facility_positions.id`, then `facility_positions.facility_id` to `facilities.id`. Read `facilities.root_artcc_id`. Keep unresolved time in personal totals and report it separately in the audit. |
 | Controller-hours | Within an ARTCC, add each distinct controller's time. Count each CID once in that ARTCC's annual headcount. Someone who visited two ARTCCs counts in both. |
 | Staffed hours | Merge overlapping intervals across everyone in the ARTCC. Count each instant once if any eligible primary position was staffed. This says nothing about how much airspace was covered. |
 | Callsign groups | Join via `callsign_session_id` and use `prefix_suffix`, so split callsigns roll up together. Personal rankings use the controller's duration. ARTCC rankings use the union of intervals for each group within that ARTCC. Use full eligible data, independent of Iron Mic's leaderboard limit and contest exclusions. |
@@ -163,13 +168,27 @@ Use [activity snapshots](../backend/shared/migrations/20251210212628_add_active_
 
 ## Check the data before committing to the cards
 
-The repository supports this design. Production completeness and mapping accuracy still need measurement.
+The collector has been running since at least January 1, 2026, with occasional brief interruptions reported. Verify the timestamps and historical mappings on a development copy before publishing.
 
-- **Coverage.** Check `datafeed_payloads.updated_at` and `session_activity_stats.observed_at` by month. Identify the normal cadence, missing days, long gaps and sessions that span outages. The [processor](../backend/datafeed_processor/src/main.rs) closes a missing controller at the next feed timestamp, so gaps can inflate totals. Document any missing periods. Withhold affected records such as a peak if the data cannot support them.
+### Development data
+
+Use a consistent snapshot in a separate PostgreSQL database. Start with the following tables from the same point in time. A full production clone is unnecessary.
+
+| Tables | What to keep |
+| --- | --- |
+| `controller_sessions`, `callsign_sessions`, `position_sessions` | Sessions overlapping the reporting window, including carry-ins and all referenced rows. Preserve timestamps, relationships, original names and CIDs so known sessions can be verified against the source. |
+| `facilities`, `facility_positions` | Full directory, including inactive entries and parent records. |
+| `session_activity_stats` | Observations from the start of the year through the snapshot, plus the last observation before January 1 if available. |
+
+Leave out authentication sessions, secrets, queued messages and the compressed payload archive. Keep the backup and credentials outside Git and bind the development database to loopback only. For historical mapping discrepancies, request targeted extracts of position and ARTCC IDs at the relevant timestamps. Keep development disconnected from the live fetcher and processor so the next live feed cannot close sessions from the copied snapshot.
+
+### Audit checks
+
+- **Collection gaps.** Compare consecutive `datafeed_messages.enqueued_at` timestamps from the backup to check how regularly the [fetcher](../backend/datafeed_fetcher/src/main.rs) queued the feed. Report the longest gaps and inspect sessions spanning them. The [processor](../backend/datafeed_processor/src/main.rs) writes an activity snapshot only when the feed timestamp changes. A quiet stretch in `session_activity_stats` alone cannot establish a collector outage. Track snapshot coverage separately and keep the raw message history out of the reporting database.
 - **Historical ARTCCs.** The [feed](../backend/shared/src/vnas/datafeed.rs) carries `artcc_id`, but [controller sessions](../backend/shared/migrations/20250325162010_initial_create.sql) don't store it. The [updater](../backend/artcc_updater/src/main.rs) maintains a [facility directory](../backend/shared/migrations/20250327090000_create_facilities.sql), without a dated assignment history. Measure unmapped hours by month and position. Compare a sample of mapped positions across months against retained compressed feed payloads, prioritizing peaks, retired positions and high-hour IDs. Resolve exceptions with dated overrides from the feed. Freeze the verified mapping with the report.
 - **Session meaning.** A reconnect or primary position change can create a new row. The [update query](../backend/datafeed_processor/src/database/queries.rs) can overwrite observer status and the connected callsign. Check examples against the feed before attributing time. Avoid claims about login counts, uninterrupted shifts or exact callsign changes.
 - **Reconciliation.** Compare person-hours across all ARTCCs plus unresolved time to all eligible personal time. Verify staffed hours never exceed controller-hours or the reporting window, and every personal crew size is at most the corresponding ARTCC peak. Check the share of controllers who would get each highlight variant.
-- **Network and peer checks.** Verify that the ARTCC counts plus unattributed controllers at the featured instant equal the network peak. Verify that vNAS headcount equals the number of distinct eligible CIDs and the size of the global controller comparison group. Check how the distribution changes when short visits are included. Publish group sizes and any exclusions in “How we counted.”
+- **Network and peer checks.** Verify that ARTCC counts plus unattributed controllers at the featured instant equal the network peak. Reconcile network headcount to all distinct CIDs with positive eligible time. Separately reconcile each controller comparison group to CIDs with at least 3,600 eligible seconds in that scope. Publish group sizes and exclusions in “How we counted.”
 
 ## Delivery plan
 
@@ -212,6 +231,7 @@ The [API](../backend/data_api/src/main.rs) currently allows wildcard origins and
 
 ### Release tests and scope
 
+- Test 3,599 versus 3,600 seconds, short visits adding up across ARTCCs, a student and instructor, an observer, ATIS suffixes with mixed case, `SJU_APP`, a home ARTCC change and a short reconnect that must remain two sessions.
 - Test anonymous access, a second account attempting to manage another controller's link, concurrent creation, edits, replacement, revocation, expiry and wrong-year requests. Verify that republishing updates approved values without exposing new fields. Inspect the response, rendered cards, image and metadata for hidden values.
 - Rehearse a second year before the first launch. Publish a test 2026 report, generate a private 2027 preview, then publish and roll back a 2027 correction. Verify that 2026 links, totals and rankings never change, the picker excludes previews, and a 2028 run includes February 29.
 - Test crossing New Year's in both directions, UTC midnight, open sessions, observer-only activity, overlapping duplicates, position changes, same-instant relief, feed gaps, retired positions, unresolved IDs, visits to two ARTCCs and ties.
