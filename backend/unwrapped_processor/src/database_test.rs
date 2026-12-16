@@ -70,6 +70,19 @@ async fn snapshot_to_stored_preview() -> Result<()> {
     assert_eq!(person["firstCallsign"], "SJU_APP");
     assert_eq!(person["alreadyOnline"], true);
     assert_eq!(local["biggestCrew"]["count"], 2);
+    assert_eq!(local["soloSeconds"].as_f64(), Some(2400.));
+    assert_eq!(local["artccHoursPercent"].as_f64(), Some(75.));
+    assert_eq!(local["artccCenterHoursPercent"].as_f64(), Some(0.));
+    assert_eq!(person["coworkerCount"], 1);
+    assert_eq!(person["artccOpenings"], 0);
+    assert_eq!(person["longestSessionSeconds"].as_f64(), Some(3600.));
+    assert_eq!(area["records"]["mostStaffed"]["tracon"]["id"], "JSJ");
+    assert_eq!(network["network"]["centerStaffing"]["peakCount"], 1);
+    assert_eq!(network["peakTimeline"]["points"][1]["count"], 2);
+    assert_eq!(
+        network["activity"]["categories"]["CTR"]["seconds"].as_f64(),
+        Some(1200.)
+    );
     assert_eq!(quality["atisRows"], 2);
     assert_eq!(quality["observerRows"], 1);
     let err = sqlx::query("UPDATE unwrapped.reports SET validated_at=now() WHERE report_id=$1")

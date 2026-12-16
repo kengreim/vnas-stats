@@ -13,7 +13,7 @@ pub async fn load(db: &mut PgConnection, window: &Window) -> Result<Vec<Session>
     Ok(sqlx::query_as(
         r#"SELECT s.cid, s.primary_position_id AS position,
                   c.prefix || '_' || c.suffix AS callsign,
-                  root.id AS artcc, root.name AS artcc_name,
+                  root.id AS artcc, root.name AS artcc_name, f.id AS facility,
                   s.is_observer AS observer,
                   upper(c.suffix) = 'ATIS' OR upper(right(s.connected_callsign, 5)) = '_ATIS' AS atis,
                   s.start_time < $1 AS carry_in,

@@ -85,9 +85,9 @@ Put one comparison under the relevant card and offer **See all comparisons** in 
 
 | View | Compare against | Measures | Illustrative copy |
 | --- | --- | --- | --- |
-| Controller across vNAS | All distinct CIDs with at least one hour of eligible time across vNAS in 2026, including people who never open their recap | Total controlling time and active UTC days | “You controlled on more days than 92% of other vNAS controllers with at least an hour on position.” |
-| Controller within an ARTCC | Everyone with at least one eligible hour in that ARTCC, including visitors. Default to the ARTCC where the viewer spent the most time. | Hours worked **in that ARTCC** for everyone in the comparison | “Your 84 hours at ZOA put you in the 88th percentile for time worked there.” |
-| ARTCC across vNAS | Each ARTCC with positive attributed time and reliable data for the same reporting window, weighted equally | Staffed hours, controller-hours and peak simultaneous controllers | “ZOA ranked 3rd of 21 ARTCCs for staffed hours, ahead of 90% of the others.” |
+| Controller across vNAS | All distinct CIDs with at least one hour of eligible time across vNAS in 2026, including people who never open their recap | Controlling time, active UTC days, positions, longest active-day streak and distinct coworkers | “You controlled on more days than 92% of other vNAS controllers with at least an hour on position.” |
+| Controller within an ARTCC | Everyone with at least one eligible hour in that ARTCC, including visitors. Default to the ARTCC where the viewer spent the most time. | The same five measures restricted to activity **in that ARTCC** | “Your 84 hours at ZOA put you in the 88th percentile for time worked there.” |
+| ARTCC across vNAS | Each ARTCC with positive attributed time and reliable data for the same reporting window, weighted equally | Staffed hours, Center staffed hours, controller-hours and peak simultaneous controllers | “ZOA ranked 3rd of 21 ARTCCs for staffed hours, ahead of 90% of the others.” |
 
 Lead the controller story with the stronger of time and active days, naming the metric. Lead the ARTCC story with staffed hours and its exact rank. Include the percentile in the detail view because a single rank can move it by several points. Describe participation and staffing only. ARTCC size, demand and position mix vary. Avoid a composite performance score.
 
@@ -166,7 +166,7 @@ Suppose A works 20:00–22:00Z and B works 21:00–23:00Z in the same ARTCC. Tha
 
 Run the same count across all eligible intervals merged per CID, including time with unresolved ARTCC mappings. Choose the earliest instant at the maximum. Count the distinct CIDs in each ARTCC **at that instant** and keep an unattributed bucket. Adding each ARTCC's annual maximum would mix different moments. For the private “You were there” message, require the viewer's eligible interval to contain the featured instant.
 
-Use [activity snapshots](../backend/shared/migrations/20251210212628_add_active_stats.sql) to cross-check timing and coverage. The [processor](../backend/datafeed_processor/src/main.rs) records counts of active sessions without a separate observer filter. Recompute headline figures from the eligible intervals so all three stories use the same definition. Count observed periods with no controllers as zero in the hourly chart and exclude missing observations from the denominator.
+Use [activity snapshots](../backend/shared/migrations/20251210212628_add_active_stats.sql) to cross-check timing and coverage. The [processor](../backend/datafeed_processor/src/main.rs) records counts of active sessions without a separate observer filter. Recompute headline figures from the eligible intervals so all three stories use the same definition. The [current report schema](../backend/unwrapped_processor/README.md#reading-schema-3) uses the elapsed portion of each UTC hour in the reporting window, including quiet time. Check for confirmed collection gaps before publication. The generator cannot distinguish missing observations from quiet time using session rows alone.
 
 ## Check the data before committing to the cards
 
@@ -239,5 +239,5 @@ The [API](../backend/data_api/src/main.rs) currently allows wildcard origins and
 - Test crossing New Year's in both directions, UTC midnight, open sessions, observer-only activity, overlapping duplicates, position changes, same-instant relief, feed gaps, retired positions, unresolved IDs, visits to two ARTCCs and ties.
 - Test tied leaders, all-equal values, one peer, the 19/20 controller threshold, an ARTCC visitor whose global and local hours differ, and ARTCC peaks at different times. Verify that sign-ins never change the rankings.
 - Launch with totals, the shared moment and downloadable summaries for all three views. Include global controller percentiles and ARTCC staffed-hours comparisons first. Add local comparisons, top callsigns and rhythm cards once the data checks pass. If time is tight, trim animation and charts first.
-- Save extra ideas for later releases. A **longest relay** could celebrate continuous staffing across several controllers on one callsign. **Iron Mic highlights** could link to past monthly results using the competition's own rules. Only compare years after confirming comparable coverage.
+- The report includes the longest uninterrupted callsign relay and contributor counts. In a later release, **Iron Mic highlights** could link to past monthly results using the competition's own rules. Only compare years after confirming comparable coverage.
 - Leave out aircraft counts, named events, training milestones, roster membership and named teammate rankings. The first release can tell its story using recorded staffing alone.

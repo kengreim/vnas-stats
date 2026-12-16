@@ -1,6 +1,8 @@
 //! First edition rules. Keep calculation and serialized schema versions independent.
 mod activity;
+mod network;
 mod rank;
+mod records;
 mod staffing;
 
 use activity::{Activity, summarize};
@@ -9,10 +11,10 @@ use chrono::{DateTime, Utc};
 use rank::{Comparisons, compare};
 use serde::Serialize;
 use staffing::{Crew, Peak};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub const CALCULATION_VERSION: &str = "1.1";
-pub const SCHEMA_VERSION: i32 = 2;
+pub const CALCULATION_VERSION: &str = "1.2";
+pub const SCHEMA_VERSION: i32 = 3;
 const ELIGIBLE_MICROS: i64 = 3_600_000_000;
 type Timestamp = DateTime<Utc>;
 
@@ -26,12 +28,16 @@ pub struct Session {
     pub position: String,
     pub callsign: String,
     pub artcc: Option<String>,
+    pub facility: Option<String>,
     pub artcc_name: Option<String>,
     pub observer: bool,
     pub atis: bool,
     pub carry_in: bool,
     pub start: Timestamp,
     pub stop: Timestamp,
+    // Retain the clipped source duration before removing duplicate time.
+    #[sqlx(skip)]
+    source_micros: i64,
 }
 
 impl Session {
@@ -39,6 +45,18 @@ impl Session {
         self.callsign
             .rsplit_once('_')
             .map_or("", |(_, suffix)| suffix)
+    }
+
+    fn is_center(&self) -> bool {
+        self.suffix().eq_ignore_ascii_case("CTR")
+    }
+
+    fn category(&self) -> String {
+        match self.suffix().to_ascii_uppercase().as_str() {
+            "APP" | "DEP" => "TRACON".into(),
+            "" => "OTHER".into(),
+            other => other.into(),
+        }
     }
 
     fn micros(&self) -> i64 {
@@ -56,6 +74,21 @@ pub struct Controller {
     pub first_callsign: String,
     pub first_at: Timestamp,
     pub already_online: bool,
+    pub last_callsign: String,
+    pub last_at: Timestamp,
+    pub longest_session_seconds: f64,
+    pub coworker_count: usize,
+    pub solo_seconds: f64,
+    pub artcc_openings: usize,
+    pub artcc_peaks_witnessed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artcc_hours_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artcc_center_hours_percent: Option<f64>,
+    #[serde(skip)]
+    peers: BTreeSet<i32>,
+    #[serde(skip)]
+    solo_micros: i64,
     pub present_at_network_peak: bool,
     pub biggest_crew: Option<Crew>,
     pub comparisons: Comparisons,
@@ -72,13 +105,22 @@ pub struct Area {
     pub staffing_coverage_percent: f64,
     pub center_staffed_seconds: f64,
     pub center_coverage_percent: f64,
+    pub coverage: records::Coverage,
+    pub center_coverage: Option<records::Coverage>,
+    pub hourly_profile: [activity::Hour; 24],
+    pub most_controllers_in_day: records::DailyCount,
+    pub busiest_day_controller_count: usize,
+    pub records: records::Records,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<network::Network>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclusive: Option<network::Exclusive>,
     pub peak: Peak,
+    pub peak_timeline: staffing::Timeline,
     pub controllers_at_network_peak: usize,
     pub comparisons: Comparisons,
     #[serde(skip)]
     micros: i64,
-    #[serde(skip)]
-    staffed_micros: i64,
 }
 
 pub struct Scope {
@@ -122,6 +164,7 @@ fn normalize(rows: Vec<Session>, quality: &mut Quality) -> Result<Vec<Session>> 
             quality.empty_rows += 1;
             continue;
         }
+        s.source_micros = s.micros();
         if let Some(&idx) = previous.get(&s.cid) {
             let last = &eligible[idx];
             if s.start < last.stop {
@@ -154,52 +197,69 @@ fn scope(
     rows: &[&Session],
     artcc: Option<&str>,
     network_peak: Option<Timestamp>,
-    window_micros: i64,
+    window: &crate::Window,
 ) -> Scope {
-    let mut staffing = staffing::measure(rows, artcc);
+    let window_micros = window.cutoff.timestamp_micros() - window.start.timestamp_micros();
+    let mut staffing = staffing::measure(rows, artcc, window);
     let at = network_peak.unwrap_or(staffing.peak.at);
+    let activity = summarize(rows);
+    let micros = rows.iter().map(|s| s.micros()).sum::<i64>();
     let mut per_cid: BTreeMap<i32, Vec<&Session>> = BTreeMap::new();
     for &s in rows {
         per_cid.entry(s.cid).or_default().push(s);
     }
-    let mut controllers: BTreeMap<_, _> = per_cid
+    let controllers: BTreeMap<_, _> = per_cid
         .into_iter()
         .map(|(cid, shifts)| {
             let first = shifts[0];
+            let last = shifts.last().unwrap();
+            let personal = summarize(&shifts);
+            let total = shifts.iter().map(|s| s.micros()).sum::<i64>();
+            let center_percent = artcc
+                .and_then(|_| activity.categories.get("CTR"))
+                .map(|all| {
+                    let center = personal.categories.get("CTR").map_or(0, |cat| cat.micros);
+                    100.0 * center as f64 / all.micros as f64
+                });
+            let presence = staffing.participation.remove(&cid).unwrap_or_default();
+            let witnessed = presence
+                .crew
+                .as_ref()
+                .is_some_and(|crew| crew.matched_artcc_peak);
             (
                 cid,
                 Controller {
-                    activity: summarize(&shifts),
+                    activity: personal,
                     first_at: first.start,
                     first_callsign: first.callsign.clone(),
                     already_online: first.carry_in,
+                    last_at: last.stop,
+                    last_callsign: last.callsign.clone(),
+                    longest_session_seconds: seconds(
+                        shifts.iter().map(|s| s.source_micros).max().unwrap(),
+                    ),
+                    coworker_count: presence.peers.len(),
+                    peers: presence.peers,
+                    solo_micros: presence.solo_micros,
+                    solo_seconds: seconds(presence.solo_micros),
+                    artcc_openings: presence.openings,
+                    artcc_peaks_witnessed: usize::from(witnessed),
+                    artcc_hours_percent: artcc.map(|_| 100.0 * total as f64 / micros as f64),
+                    artcc_center_hours_percent: center_percent,
                     present_at_network_peak: shifts.iter().any(|s| s.contains(at)),
-                    biggest_crew: staffing.crews.remove(&cid),
+                    biggest_crew: presence.crew,
                     comparisons: Comparisons::new(),
-                    micros: shifts.iter().map(|s| s.micros()).sum(),
+                    micros: total,
                 },
             )
         })
         .collect();
-
-    compare(
-        "totalSeconds",
-        controllers
-            .values_mut()
-            .filter(|c| c.micros >= ELIGIBLE_MICROS)
-            .map(|c| (c.micros, &mut c.comparisons)),
-        true,
-    );
-    if artcc.is_none() {
-        compare(
-            "activeDays",
-            controllers
-                .values_mut()
-                .filter(|c| c.micros >= ELIGIBLE_MICROS)
-                .map(|c| (c.activity.active_days as i64, &mut c.comparisons)),
-            true,
-        );
-    }
+    let (most_controllers_in_day, busiest_day_controller_count) =
+        records::daily_counts(controllers.values(), activity.busiest_day);
+    let coverage = records::coverage(rows);
+    let centers: Vec<_> = rows.iter().copied().filter(|s| s.is_center()).collect();
+    let center_coverage = (!centers.is_empty()).then(|| records::coverage(&centers));
+    let center_micros = center_coverage.as_ref().map_or(0, |c| c.micros);
     Scope {
         name: if artcc.is_some() {
             rows[0].artcc_name.clone().unwrap()
@@ -207,33 +267,62 @@ fn scope(
             String::from("vNAS")
         },
         stats: Area {
-            activity: summarize(rows),
+            hourly_profile: activity::profile(window, &activity),
+            activity,
             controller_count: controllers.len(),
-            staffed_seconds: seconds(staffing.staffed_micros),
-            staffing_coverage_percent: 100.0 * staffing.staffed_micros as f64
-                / window_micros as f64,
-            center_staffed_seconds: seconds(staffing.center_micros),
-            center_coverage_percent: 100.0 * staffing.center_micros as f64 / window_micros as f64,
+            staffed_seconds: seconds(coverage.micros),
+            staffing_coverage_percent: 100.0 * coverage.micros as f64 / window_micros as f64,
+            center_staffed_seconds: seconds(center_micros),
+            center_coverage_percent: 100.0 * center_micros as f64 / window_micros as f64,
+            coverage,
+            center_coverage,
+            most_controllers_in_day,
+            busiest_day_controller_count,
+            records: records::records(rows),
+            network: staffing.network,
+            exclusive: None,
             peak: staffing.peak,
+            peak_timeline: staffing.timeline,
             controllers_at_network_peak: controllers
                 .values()
                 .filter(|c| c.present_at_network_peak)
                 .count(),
             comparisons: Comparisons::new(),
-            micros: controllers.values().map(|c| c.micros).sum(),
-            staffed_micros: staffing.staffed_micros,
+            micros,
         },
         controllers,
     }
 }
 
+fn rank_controllers(scope: &mut Scope) {
+    type Score = fn(&Controller) -> i64;
+    let metrics: [(&str, Score); 5] = [
+        ("totalSeconds", |c| c.micros),
+        ("activeDays", |c| c.activity.active_days as i64),
+        ("positionCount", |c| c.activity.position_count as i64),
+        ("longestActiveDayStreak", |c| {
+            c.activity.longest_active_day_streak as i64
+        }),
+        ("coworkerCount", |c| c.coworker_count as i64),
+    ];
+    for (name, score) in metrics {
+        compare(
+            name,
+            scope
+                .controllers
+                .values_mut()
+                .filter(|c| c.micros >= ELIGIBLE_MICROS)
+                .map(|c| (score(c), &mut c.comparisons)),
+            true,
+        );
+    }
+}
+
 pub fn calculate(sessions: Vec<Session>, window: &crate::Window) -> Result<Report> {
-    // Count all elapsed time, including quiet periods at either end of a preview.
-    let window_micros = window.cutoff.timestamp_micros() - window.start.timestamp_micros();
     let mut quality = Quality::default();
     let sessions = normalize(sessions, &mut quality)?;
     let rows: Vec<_> = sessions.iter().collect();
-    let mut network = scope(&rows, None, None, window_micros);
+    let mut network = scope(&rows, None, None, window);
     let peak_at = network.stats.peak.at;
     quality.eligible_for_network_percentiles = network
         .controllers
@@ -258,10 +347,20 @@ pub fn calculate(sessions: Vec<Session>, window: &crate::Window) -> Result<Repor
     }
     quality.unmapped_seconds = seconds(unmapped);
     let mut artccs = BTreeMap::new();
+    let breadth = network.stats.network.as_mut().unwrap();
     for (id, local) in by_artcc {
-        let area = scope(&local, Some(id), Some(peak_at), window_micros);
-        for (cid, c) in &area.controllers {
-            let best = &mut network.controllers.get_mut(cid).unwrap().biggest_crew;
+        let mut area = scope(&local, Some(id), Some(peak_at), window);
+        area.stats.exclusive = Some(breadth.exclusive.remove(id).unwrap_or_default());
+        rank_controllers(&mut area);
+        for (cid, c) in &mut area.controllers {
+            let person = network.controllers.get_mut(cid).unwrap();
+            person.peers.append(&mut c.peers);
+            person.coworker_count = person.peers.len();
+            person.solo_micros += c.solo_micros;
+            person.solo_seconds = seconds(person.solo_micros);
+            person.artcc_openings += c.artcc_openings;
+            person.artcc_peaks_witnessed += c.artcc_peaks_witnessed;
+            let best = &mut person.biggest_crew;
             if let Some(crew) = &c.biggest_crew
                 && best.as_ref().is_none_or(|old| crew.preferred_to(old))
             {
@@ -270,6 +369,7 @@ pub fn calculate(sessions: Vec<Session>, window: &crate::Window) -> Result<Repor
         }
         artccs.insert(id.to_owned(), area);
     }
+    rank_controllers(&mut network);
     let accounted = artccs.values().map(|s| s.stats.micros).sum::<i64>() + unmapped;
     let peak_count = artccs
         .values()
@@ -291,7 +391,17 @@ pub fn calculate(sessions: Vec<Session>, window: &crate::Window) -> Result<Repor
         "staffedSeconds",
         artccs
             .values_mut()
-            .map(|s| (s.stats.staffed_micros, &mut s.stats.comparisons)),
+            .map(|s| (s.stats.coverage.micros, &mut s.stats.comparisons)),
+        false,
+    );
+    compare(
+        "centerStaffedSeconds",
+        artccs.values_mut().map(|s| {
+            (
+                s.stats.center_coverage.as_ref().map_or(0, |c| c.micros),
+                &mut s.stats.comparisons,
+            )
+        }),
         false,
     );
     compare(
