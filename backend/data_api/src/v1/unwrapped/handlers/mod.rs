@@ -1,6 +1,7 @@
 pub mod artcc;
 pub mod controller;
 pub mod network;
+pub mod sharing;
 pub mod years;
 
 use super::{

@@ -233,13 +233,32 @@ Run `cargo test --locked -p data_api -- unwrapped --include-ignored` with the de
 | `/v1/unwrapped/{year}/share/{token}` | Anyone with the link | Selected personal fields for that year only |
 | `/v1/unwrapped/{year}/me/shares` | Signed-in owner | Share IDs, status, dates and settings, excluding tokens and hashes |
 
-Use these operations under `/v1/unwrapped/{year}/me/shares`. Authenticate every request, derive the CID from the session, scope each lookup to that CID and year, and protect writes against cross-site requests.
+#### Personal share configuration
+
+[Sharing](../backend/data_api/src/v1/unwrapped/handlers/sharing.rs) is disabled by default. Apply the [share-link migration](../backend/shared/migrations/20261216010000_create_unwrapped_share_links.sql) through the normal migration process. Before enabling sharing for users, review the current [privacy notice](../frontend/src/components/Privacy.tsx), implement the frontend share page, and exclude token paths from server, proxy and analytics logs. The current notice describes public statistics as anonymous aggregates.
+
+Set `VNAS_UNWRAPPED_SHARE_ORIGIN` to the exact frontend origin, such as `https://stats.example.org` or `http://localhost:3000`. HTTPS is required except on loopback. This origin determines the share URL and must match the browser's `Origin` header on all management writes. Use a same-origin API proxy for cookie requests. No share route accepts a preview report. Share reads return the selected fields from the current publication. All management and share responses request no storage, no indexing and no referrer.
+
+Use these authenticated operations under `/v1/unwrapped/{year}`. The CID comes only from the session. Each lookup is scoped to that CID and year.
 
 | Method and path relative to the year | Action |
 | --- | --- |
+| `POST /me/shares/preview` | Preview the exact shared response without creating a link. |
 | `POST /me/shares` | Create a link for a published personal recap. Require an explicit replacement request with the current share ID to rotate an active link. Return the URL once. |
 | `PATCH /me/shares/{id}` | Update the approved fields for an active link. |
 | `DELETE /me/shares/{id}` | Revoke the link. |
+
+Preview, create and edit accept a nonempty `fields` array. An edit replaces the entire selection. Creation additionally accepts `replaceId` and a future `expiresAt` in RFC 3339 format. Omit both for a first link with no expiry.
+
+```json
+{
+  "fields": ["totalSeconds", "activeDays", "topCallsigns", "biggestCrew"]
+}
+```
+
+The [field allowlist](../backend/data_api/src/v1/unwrapped/models.rs) also includes `positionCount`, `longestActiveDayStreak`, `longestSessionSeconds`, `coworkerCount`, `artccPeaksWitnessed`, `presentAtNetworkPeak`, `timePercentile`, `activeDaysPercentile` and `positionCountPercentile`. Unavailable percentiles are omitted. The shared crew contains just the ARTCC ID, count and peak match. Callsigns include only the group and duration. No selection grants access to a CID, name, calendar, exact timestamps or private timeline.
+
+A successful create returns HTTP 201 with `link` metadata and a one-time `url` pointing at the frontend. An existing active link without its correct replacement ID, or an unavailable published recap, returns 409. The owner list never returns URLs or hashes. Wrong-year, revoked, expired and unknown links return the same 404. Share tests use an isolated transaction with synthetic reports and never create a live share.
 
 For each eligible comparison return the metric, scope, optional ARTCC ID, group size, percentile when available, rank and tie count. Keep peer-level controller data out of all responses.
 

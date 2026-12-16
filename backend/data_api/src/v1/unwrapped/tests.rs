@@ -220,3 +220,6 @@ async fn preview_is_pinned_and_sessions_are_isolated() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[path = "sharing_tests.rs"]
+mod sharing;

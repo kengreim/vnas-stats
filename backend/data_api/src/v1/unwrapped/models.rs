@@ -102,3 +102,64 @@ impl Highlight {
         }
     }
 }
+
+// Share settings are an explicit allowlist. Adding a new report field never
+// grants an existing share link access to it.
+#[derive(Clone, Copy, Deserialize, Serialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "camelCase")]
+pub enum Field {
+    TotalSeconds,
+    ActiveDays,
+    PositionCount,
+    TopCallsigns,
+    LongestActiveDayStreak,
+    LongestSessionSeconds,
+    CoworkerCount,
+    ArtccPeaksWitnessed,
+    PresentAtNetworkPeak,
+    BiggestCrew,
+    TimePercentile,
+    ActiveDaysPercentile,
+    PositionCountPercentile,
+}
+
+pub type Fields = std::collections::BTreeSet<Field>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateLink {
+    pub fields: Fields,
+    pub replace_id: Option<Uuid>,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub fields: Fields,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Link {
+    pub id: Uuid,
+    #[sqlx(json)]
+    pub fields: Fields,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<DateTime<Utc>>,
+    pub active: bool,
+}
+
+#[derive(Serialize)]
+pub struct CreatedLink {
+    pub link: Link,
+    pub url: String,
+}
+
+#[derive(Serialize)]
+pub struct SharedRecap {
+    pub year: i32,
+    pub stats: std::collections::BTreeMap<Field, Value>,
+}
