@@ -1,12 +1,14 @@
-//! Public discovery always starts from the selected publication. Each request
-//! reads the edition and its data in one statement, even during a rollback.
-use super::super::models::{Directory, Edition};
+//! Resolve an immutable report once per request. Every subsequent lookup uses
+//! its ID, including after a concurrent correction or rollback.
+use super::super::models::{Artcc, Contribution, Edition, Local, Source};
 use crate::v1::db::queries::QueryError;
+use serde_json::Value;
 use sqlx::PgExecutor;
+use uuid::Uuid;
 
 pub async fn years(db: impl PgExecutor<'_>) -> Result<Vec<Edition>, QueryError> {
     Ok(sqlx::query_as(
-        "SELECT year, report_id, cutoff, calculation_version, schema_version
+        "SELECT year, report_id, cutoff, calculation_version, schema_version, false AS preview
          FROM unwrapped.publications
          JOIN unwrapped.reports USING (year, report_id, validated_at)
          ORDER BY year DESC",
@@ -15,23 +17,120 @@ pub async fn years(db: impl PgExecutor<'_>) -> Result<Vec<Edition>, QueryError> 
     .await?)
 }
 
-pub async fn artccs(db: impl PgExecutor<'_>, year: i32) -> Result<Option<Directory>, QueryError> {
+pub async fn edition(
+    db: impl PgExecutor<'_>,
+    year: i32,
+    source: Source,
+) -> Result<Option<Edition>, QueryError> {
+    let query = match source {
+        Source::Published => sqlx::query_as(
+            "SELECT year, report_id, cutoff, calculation_version, schema_version, false AS preview
+             FROM unwrapped.publications
+             JOIN unwrapped.reports USING (year, report_id, validated_at) WHERE year=$1",
+        )
+        .bind(year),
+        #[cfg(any(test, feature = "unwrapped-preview"))]
+        Source::Preview(id) => sqlx::query_as(
+            "SELECT year, report_id, cutoff, calculation_version, schema_version, true AS preview
+             FROM unwrapped.reports WHERE year=$1 AND report_id=$2 AND validated_at IS NULL",
+        )
+        .bind(year)
+        .bind(id),
+    };
+    Ok(query.fetch_optional(db).await?)
+}
+
+pub async fn directory(db: impl PgExecutor<'_>, id: Uuid) -> Result<Vec<Artcc>, QueryError> {
     Ok(sqlx::query_as(
-        "SELECT year, report_id, cutoff, calculation_version, schema_version,
-                COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object('id', a.artcc_id, 'name', a.name)
-                                     ORDER BY a.artcc_id)
-                    FROM unwrapped.artcc_stats a WHERE a.report_id = p.report_id
-                ), '[]'::jsonb) AS artccs
-         FROM unwrapped.publications p
-         JOIN unwrapped.reports USING (year, report_id, validated_at)
-         WHERE year = $1",
+        "SELECT artcc_id AS id, name FROM unwrapped.artcc_stats
+         WHERE report_id=$1 ORDER BY artcc_id",
     )
-    .bind(year)
+    .bind(id)
+    .fetch_all(db)
+    .await?)
+}
+
+pub async fn area(
+    db: impl PgExecutor<'_>,
+    id: Uuid,
+    artcc: &str,
+) -> Result<Option<Local>, QueryError> {
+    Ok(sqlx::query_as(
+        "SELECT artcc_id AS id, name, payload AS stats FROM unwrapped.artcc_stats
+         WHERE report_id=$1 AND artcc_id=$2",
+    )
+    .bind(id)
+    .bind(artcc)
     .fetch_optional(db)
     .await?)
 }
 
+#[derive(sqlx::FromRow)]
+pub struct NetworkRow {
+    pub stats: Value,
+    pub unattributed_seconds: f64,
+    pub unattributed_at_network_peak: i32,
+}
+
+pub async fn network(db: impl PgExecutor<'_>, id: Uuid) -> Result<NetworkRow, QueryError> {
+    Ok(sqlx::query_as(
+        "SELECT payload AS stats,
+                COALESCE((quality->>'unmappedSeconds')::float8,0) AS unattributed_seconds,
+                COALESCE((quality->>'unmappedAtNetworkPeak')::int,0) AS unattributed_at_network_peak
+         FROM unwrapped.network_stats JOIN unwrapped.reports USING(report_id)
+         WHERE report_id=$1",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?)
+}
+
+pub async fn contributions(
+    db: impl PgExecutor<'_>,
+    id: Uuid,
+) -> Result<Vec<Contribution>, QueryError> {
+    Ok(sqlx::query_as(
+        "SELECT artcc_id AS id, name, total_seconds,
+                100.0 * total_seconds / NULLIF(network_seconds,0) AS hours_percent,
+                controllers_at_network_peak
+         FROM (
+             SELECT artcc_id, name, (n.payload#>>'{activity,totalSeconds}')::float8 AS network_seconds,
+                    CASE WHEN (a.payload->>'controllerCount')::int >= 2
+                         THEN (a.payload#>>'{activity,totalSeconds}')::float8 END AS total_seconds,
+                    CASE WHEN (a.payload->>'controllerCount')::int >= 2
+                         THEN (a.payload->>'controllersAtNetworkPeak')::int END AS controllers_at_network_peak
+             FROM unwrapped.artcc_stats a JOIN unwrapped.network_stats n USING(report_id)
+             WHERE report_id=$1
+         ) AS contributions ORDER BY total_seconds DESC NULLS LAST, artcc_id"
+    ).bind(id).fetch_all(db).await?)
+}
+
+pub async fn controller(
+    db: impl PgExecutor<'_>,
+    id: Uuid,
+    cid: i32,
+) -> Result<Option<Value>, QueryError> {
+    Ok(sqlx::query_scalar(
+        "SELECT payload FROM unwrapped.controller_stats WHERE report_id=$1 AND cid=$2",
+    )
+    .bind(id)
+    .bind(cid)
+    .fetch_optional(db)
+    .await?)
+}
+
+pub async fn local_activity(
+    db: impl PgExecutor<'_>,
+    id: Uuid,
+    cid: i32,
+) -> Result<Vec<Local>, QueryError> {
+    Ok(sqlx::query_as(
+        "SELECT artcc_id AS id, a.name, c.payload AS stats
+         FROM unwrapped.controller_artcc_stats c JOIN unwrapped.artcc_stats a USING(report_id,artcc_id)
+         WHERE report_id=$1 AND c.cid=$2
+         ORDER BY (c.payload#>>'{activity,totalSeconds}')::numeric DESC, artcc_id"
+    ).bind(id).bind(cid).fetch_all(db).await?)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,7 +163,7 @@ mod tests {
         .execute(&mut *tx)
         .await?;
         assert!(years(&mut *tx).await?.iter().all(|r| r.year != 9001));
-        assert!(artccs(&mut *tx, 9001).await?.is_none());
+        assert!(edition(&mut *tx, 9001, Source::Published).await?.is_none());
 
         for i in [0, 1, 0] {
             sqlx::query(
@@ -81,15 +180,16 @@ mod tests {
                 editions.iter().find(|e| e.year == 9001).unwrap().report_id,
                 ids[i]
             );
-            let list = artccs(&mut *tx, 9001).await?.unwrap();
-            assert_eq!(list.report.report_id, ids[i]);
+            let list = edition(&mut *tx, 9001, Source::Published).await?.unwrap();
+            assert_eq!(list.report_id, ids[i]);
             let expected = if i == 0 {
                 vec!["ZLA", "ZOA"]
             } else {
                 vec!["ZSU"]
             };
             assert_eq!(
-                list.artccs
+                directory(&mut *tx, list.report_id)
+                    .await?
                     .iter()
                     .map(|a| a.id.as_str())
                     .collect::<Vec<_>>(),

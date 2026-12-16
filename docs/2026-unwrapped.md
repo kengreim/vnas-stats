@@ -207,19 +207,28 @@ Leave out authentication sessions, secrets, queued messages and the compressed p
 
 ### API and access
 
-The [year and ARTCC lists](../backend/data_api/src/v1/unwrapped/router.rs) are implemented. The remaining endpoints below are planned. Both lists read only the report selected in `unwrapped.publications`. A new batch stays invisible until publication.
+The [Unwrapped router](../backend/data_api/src/v1/unwrapped/router.rs) is mounted once at `/v1/unwrapped`. The public and personal recap endpoints resolve the selected report in `unwrapped.publications` and pin its ID for all lookups during the request. A new batch stays invisible until publication.
 
 - `GET /v1/unwrapped/years` returns a JSON array sorted newest first, or `[]` before the first publication. Each object has `year`, `reportId`, `cutoff`, `calculationVersion` and `schemaVersion`.
 - `GET /v1/unwrapped/{year}/artccs` returns a `report` object with the same metadata and an `artccs` array of `id` and `name` pairs sorted by ID. Unknown and unpublished years both return HTTP 404.
 
-Run `cargo test --locked -p data_api -- unwrapped --include-ignored` from `backend/` with the [development connection](../backend/unwrapped_processor/README.md#run-against-the-development-snapshot). The publication test rolls back its synthetic editions.
+- The vNAS, ARTCC and personal endpoints return the same `report` metadata alongside versioned `stats` from the [report schema](../backend/unwrapped_processor/README.md#reading-schema-3). The vNAS response includes `artccs` sorted by controller time, each with its percentage of network hours and contribution at the featured peak. Unattributed time and headcount remain separate. ARTCC detail adds `id` and `name`. Suppress activity details when the scope has fewer than two contributors.
+- The personal response includes `artccs` with the viewer's local results sorted by time and a `highlight` of `shortVisit`, `solo`, `artccPeak`, `biggestCrew` or `activity`. The server reads the CID exclusively from the VATSIM Connect session. A missing login returns 401. Missing reports, unknown ARTCCs and controllers without eligible time have separate 404 messages. Personal responses use `private, no-store`.
+
+#### Local rehearsal
+
+Build with `cargo run --locked -p data_api --features unwrapped-preview` from `backend/` using the existing API settings, OAuth credentials and [development database connection](../backend/unwrapped_processor/README.md#run-against-the-development-snapshot). Set `VNAS_UNWRAPPED_PREVIEW_REPORT_ID` to the UUID from the development generator. This build binds the API to `127.0.0.1:8080`. Keep it local. The extra prefix `/v1/unwrapped/preview/{year}` supports `/vnas`, `/artccs`, `/artccs/{id}` and the authenticated `/me` for that one unvalidated report. Responses have `report.preview = true` and disallow storage. Standard builds omit the preview routes. The regular year picker only lists publications.
+
+Run `cargo test --locked -p data_api -- unwrapped --include-ignored` with the development connection after generating a preview for an unpublished year. The publication test rolls back its synthetic editions. The request tests use in-memory sessions and never contact VATSIM.
+
+#### Routes
 
 | GET path | Audience | Returns |
 | --- | --- | --- |
 | `/v1/unwrapped/years` | Public | Published years and their current report versions, newest year first |
 | `/v1/unwrapped/{year}/vnas` | Public | Network totals, featured peak and its ARTCC breakdown, hourly profile, busiest day and ARTCC shares |
 | `/v1/unwrapped/{year}/artccs` | Public | Published ARTCC IDs and names for the picker |
-| `/v1/unwrapped/{year}/artccs/{id}` | Public | Aggregate values, ARTCC comparisons, presence at the vNAS peak and staffing timeline, with an optional published peak selector |
+| `/v1/unwrapped/{year}/artccs/{id}` | Public | Aggregate values, ARTCC comparisons, presence at the vNAS peak and staffing timeline around the earliest peak |
 | `/v1/unwrapped/{year}/me` | Signed-in controller | Personal values, comparisons, presence at the vNAS peak, highlight variant and related ARTCC link, using only the CID from the [server session](../backend/data_api/src/v1/session.rs) |
 | `/v1/unwrapped/{year}/share/{token}` | Anyone with the link | Selected personal fields for that year only |
 | `/v1/unwrapped/{year}/me/shares` | Signed-in owner | Share IDs, status, dates and settings, excluding tokens and hashes |

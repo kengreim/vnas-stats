@@ -1,45 +1,33 @@
-use super::super::db::reports;
+use super::{Error, aggregate, missing, selected};
 use crate::state::Db;
-use crate::v1::error::{ApiError, ErrorMessage};
-use axum::Json;
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use crate::v1::unwrapped::{
+    db::reports,
+    models::{Area, Directory, Source},
+};
+use axum::{
+    Extension, Json,
+    extract::{Path, State},
+};
 
-pub async fn artccs(State(db): State<Db>, Path(year): Path<i32>) -> Result<Response, ApiError> {
-    Ok(match reports::artccs(&db.pool, year).await? {
-        Some(directory) => Json(directory).into_response(),
-        None => ErrorMessage::from((StatusCode::NOT_FOUND, "no published report for this year"))
-            .into_response(),
-    })
+pub async fn artccs(
+    State(db): State<Db>,
+    Extension(source): Extension<Source>,
+    Path(year): Path<i32>,
+) -> Result<Json<Directory>, Error> {
+    let report = selected(&db, year, source).await?;
+    let artccs = reports::directory(&db.pool, report.report_id).await?;
+    Ok(Json(Directory { report, artccs }))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::v1::unwrapped::handlers::years::years;
-
-    #[tokio::test]
-    #[ignore = "requires a migrated PostgreSQL development database"]
-    async fn unpublished_year_is_not_found() -> anyhow::Result<()> {
-        let url = std::env::var("VNAS_STATS__POSTGRES__CONNECTION_STRING")?;
-        let db = Db {
-            pool: sqlx::PgPool::connect(&url).await?,
-        };
-        let Json(editions) = years(State(db.clone())).await?;
-        assert!(editions.windows(2).all(|pair| pair[0].year > pair[1].year));
-        let preview = sqlx::query_scalar::<_, i32>(
-            "SELECT year FROM unwrapped.reports r
-             WHERE validated_at IS NULL AND NOT EXISTS (
-                SELECT 1 FROM unwrapped.publications p WHERE p.year = r.year
-             ) ORDER BY year DESC LIMIT 1",
-        )
-        .fetch_optional(&db.pool)
+pub async fn detail(
+    State(db): State<Db>,
+    Extension(source): Extension<Source>,
+    Path((year, id)): Path<(i32, String)>,
+) -> Result<Json<Area>, Error> {
+    let report = selected(&db, year, source).await?;
+    let mut artcc = reports::area(&db.pool, report.report_id, &id.to_ascii_uppercase())
         .await?
-        .unwrap_or(9001);
-        assert!(editions.iter().all(|e| e.year != preview));
-        let response = artccs(State(db), Path(preview)).await?;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        Ok(())
-    }
+        .ok_or_else(|| missing("unknown ARTCC for this year"))?;
+    artcc.stats = aggregate(artcc.stats);
+    Ok(Json(Area { report, artcc }))
 }

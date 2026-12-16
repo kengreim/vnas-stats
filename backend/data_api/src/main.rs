@@ -26,7 +26,7 @@ async fn main() -> Result<(), anyhow::Error> {
     // }
     let (tracer_provider, meter_provider) = init_tracing_and_oltp("data_api")?;
     let config = load_config()?;
-    info!(name: "config.loaded", config = ?config, "config loaded");
+    info!(name: "config.loaded", "config loaded");
     let pool = initialize_db(&config.postgres, false).await?;
 
     let session_store = PostgresStore::new(pool.clone())
@@ -92,6 +92,9 @@ async fn main() -> Result<(), anyhow::Error> {
         )
         .with_state(state);
 
+    #[cfg(feature = "unwrapped-preview")]
+    const LISTEN_ADDR: &str = "127.0.0.1:8080";
+    #[cfg(not(feature = "unwrapped-preview"))]
     const LISTEN_ADDR: &str = "0.0.0.0:8080";
     info!("starting server at {LISTEN_ADDR}");
     let listener = tokio::net::TcpListener::bind(LISTEN_ADDR).await?;

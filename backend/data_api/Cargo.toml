@@ -22,3 +22,10 @@ tower-sessions-sqlx-store = { workspace = true, features = ["postgres"] }
 oauth2.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 anyhow.workspace = true
+serde_json.workspace = true
+
+[features]
+unwrapped-preview = []
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
