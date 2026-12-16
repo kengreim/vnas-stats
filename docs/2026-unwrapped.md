@@ -207,7 +207,14 @@ Leave out authentication sessions, secrets, queued messages and the compressed p
 
 ### API and access
 
-| Proposed GET path | Audience | Returns |
+The [year and ARTCC lists](../backend/data_api/src/v1/handlers/unwrapped.rs) are implemented. The remaining endpoints below are planned. Both lists read only the report selected in `unwrapped.publications`. A new batch stays invisible until publication.
+
+- `GET /v1/unwrapped/years` returns a JSON array sorted newest first, or `[]` before the first publication. Each object has `year`, `reportId`, `cutoff`, `calculationVersion` and `schemaVersion`.
+- `GET /v1/unwrapped/{year}/artccs` returns a `report` object with the same metadata and an `artccs` array of `id` and `name` pairs sorted by ID. Unknown and unpublished years both return HTTP 404.
+
+Run `cargo test --locked -p data_api -- unwrapped --include-ignored` from `backend/` with the [development connection](../backend/unwrapped_processor/README.md#run-against-the-development-snapshot). The publication test rolls back its synthetic editions.
+
+| GET path | Audience | Returns |
 | --- | --- | --- |
 | `/v1/unwrapped/years` | Public | Published years and their current report versions, newest year first |
 | `/v1/unwrapped/{year}/vnas` | Public | Network totals, featured peak and its ARTCC breakdown, hourly profile, busiest day and ARTCC shares |
