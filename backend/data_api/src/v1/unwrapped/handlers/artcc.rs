@@ -1,17 +1,13 @@
+use super::super::db::reports;
 use crate::state::Db;
-use crate::v1::db::unwrapped::{self, Edition};
 use crate::v1::error::{ApiError, ErrorMessage};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-pub async fn years(State(db): State<Db>) -> Result<Json<Vec<Edition>>, ApiError> {
-    Ok(Json(unwrapped::years(&db.pool).await?))
-}
-
 pub async fn artccs(State(db): State<Db>, Path(year): Path<i32>) -> Result<Response, ApiError> {
-    Ok(match unwrapped::artccs(&db.pool, year).await? {
+    Ok(match reports::artccs(&db.pool, year).await? {
         Some(directory) => Json(directory).into_response(),
         None => ErrorMessage::from((StatusCode::NOT_FOUND, "no published report for this year"))
             .into_response(),
@@ -21,6 +17,7 @@ pub async fn artccs(State(db): State<Db>, Path(year): Path<i32>) -> Result<Respo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::v1::unwrapped::handlers::years::years;
 
     #[tokio::test]
     #[ignore = "requires a migrated PostgreSQL development database"]

@@ -1,34 +1,8 @@
 //! Public discovery always starts from the selected publication. Each request
 //! reads the edition and its data in one statement, even during a rollback.
-use super::queries::QueryError;
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use super::super::models::{Directory, Edition};
+use crate::v1::db::queries::QueryError;
 use sqlx::PgExecutor;
-use uuid::Uuid;
-
-#[derive(Serialize, sqlx::FromRow)]
-#[serde(rename_all = "camelCase")]
-pub struct Edition {
-    pub year: i32,
-    pub report_id: Uuid,
-    pub cutoff: DateTime<Utc>,
-    pub calculation_version: String,
-    pub schema_version: i32,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct Artcc {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Serialize, sqlx::FromRow)]
-pub struct Directory {
-    #[sqlx(flatten)]
-    pub report: Edition,
-    #[sqlx(json)]
-    pub artccs: Vec<Artcc>,
-}
 
 pub async fn years(db: impl PgExecutor<'_>) -> Result<Vec<Edition>, QueryError> {
     Ok(sqlx::query_as(
@@ -62,6 +36,7 @@ pub async fn artccs(db: impl PgExecutor<'_>, year: i32) -> Result<Option<Directo
 mod tests {
     use super::*;
     use sqlx::{Connection, PgConnection};
+    use uuid::Uuid;
 
     #[tokio::test]
     #[ignore = "requires a migrated PostgreSQL development database"]

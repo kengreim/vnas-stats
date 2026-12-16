@@ -1,8 +1,8 @@
 use crate::state::AppState;
 use crate::v1::handlers::auth::{callback, login, logout, me};
 use crate::v1::handlers::stats::{get_activity_timeseries, get_iron_mic_stats};
-use crate::v1::handlers::unwrapped;
 use crate::v1::middleware::auth::require_auth;
+use crate::v1::unwrapped;
 use axum::Router;
 use axum::middleware::from_fn_with_state;
 use axum::routing::get;
@@ -14,8 +14,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/auth/logout", get(logout))
         .route("/auth/me", get(me))
         .route("/callsigns/top", get(get_iron_mic_stats))
-        .route("/unwrapped/years", get(unwrapped::years))
-        .route("/unwrapped/{year}/artccs", get(unwrapped::artccs))
+        .nest(
+            "/unwrapped",
+            unwrapped::router().with_state(state.db.clone()),
+        )
         .merge(protected_routes(&state))
 }
 

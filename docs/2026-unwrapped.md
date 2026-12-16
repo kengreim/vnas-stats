@@ -207,7 +207,7 @@ Leave out authentication sessions, secrets, queued messages and the compressed p
 
 ### API and access
 
-The [year and ARTCC lists](../backend/data_api/src/v1/handlers/unwrapped.rs) are implemented. The remaining endpoints below are planned. Both lists read only the report selected in `unwrapped.publications`. A new batch stays invisible until publication.
+The [year and ARTCC lists](../backend/data_api/src/v1/unwrapped/router.rs) are implemented. The remaining endpoints below are planned. Both lists read only the report selected in `unwrapped.publications`. A new batch stays invisible until publication.
 
 - `GET /v1/unwrapped/years` returns a JSON array sorted newest first, or `[]` before the first publication. Each object has `year`, `reportId`, `cutoff`, `calculationVersion` and `schemaVersion`.
 - `GET /v1/unwrapped/{year}/artccs` returns a `report` object with the same metadata and an `artccs` array of `id` and `name` pairs sorted by ID. Unknown and unpublished years both return HTTP 404.
