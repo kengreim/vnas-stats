@@ -14,7 +14,7 @@ Use the **year** to identify the edition people open and a **report ID** to iden
 
 ### Generating and publishing an edition
 
-1. Run the proposed Rust binary with `unwrapped_processor --year 2027`. Use the same command for December rehearsals and the final run in January 2028. Set an optional `--cutoff` for a repeatable preview. Compute the year boundaries from January 1 UTC of consecutive years, including February 29 automatically.
+1. Run the [Rust report generator](../backend/unwrapped_processor/README.md) with `unwrapped_processor --year 2027`. Use the same command for December rehearsals and the final run in January 2028. Set an optional `--cutoff` for a repeatable preview. Compute the year boundaries from January 1 UTC of consecutive years, including February 29 automatically.
 2. End the report at the earliest of the next year boundary, the requested cutoff, now and the latest processed feed timestamp. Reject an empty window. Store the actual cutoff and mark partial reports as previews. Only a complete window is eligible for final publication, subject to the coverage checks below.
 3. Read the source data once per batch from a consistent snapshot. Compute all three views and their percentiles, write a new report to PostgreSQL and exit. Generation never changes what the public sees.
 4. After validation, publish by switching one year's report ID in a single transaction. This promotes controller, ARTCC and network results together. Corrections follow the same process. Roll back by pointing that year at its previous approved report. Keep published revisions and retire unused previews separately.
@@ -26,7 +26,7 @@ Use one set of tables for every year. Keep lookup keys and report metadata in co
 | Proposed table | Key | Contents |
 | --- | --- | --- |
 | `unwrapped.reports` | `report_id` | Year, UTC start and cutoff, generation time, completion and validation state, calculation version, payload schema version, mapping snapshot reference and coverage notes |
-| `unwrapped.publications` | `year` | One selected report ID per published year. A composite foreign key on year and report ID ensures the report belongs to that year. |
+| `unwrapped.publications` | `year` | One selected report ID per published year. The year, report ID and validation timestamp must match a validated full-year report. |
 | `unwrapped.controller_stats` | `report_id, cid` | Personal totals, network percentiles and shared moments |
 | `unwrapped.controller_artcc_stats` | `report_id, cid, artcc_id` | Contributions and percentiles within each ARTCC worked |
 | `unwrapped.artcc_stats` | `report_id, artcc_id` | ARTCC statistics, comparisons and display name for that edition |

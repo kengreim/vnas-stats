@@ -1,5 +1,5 @@
 [workspace]
-members = ["datafeed_fetcher", "datafeed_processor", "shared", "artcc_updater", "data_api", "datafeed_backup_worker"]
+members = ["datafeed_fetcher", "datafeed_processor", "shared", "artcc_updater", "data_api", "datafeed_backup_worker", "unwrapped_processor"]
 resolver = "2"
 
 [workspace.dependencies]
