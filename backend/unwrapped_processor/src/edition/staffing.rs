@@ -29,6 +29,7 @@ impl Crew {
 pub struct Staffing {
     pub peak: Peak,
     pub staffed_micros: i64,
+    pub center_micros: i64,
     pub crews: BTreeMap<i32, Crew>,
 }
 
@@ -47,18 +48,27 @@ pub fn measure(rows: &[&Session], artcc: Option<&str>) -> Staffing {
     };
     let mut active = BTreeMap::new();
     let mut staffed_micros = 0;
+    let mut active_centers = 0usize;
+    let mut center_micros = 0;
     let mut crews: BTreeMap<i32, Crew> = BTreeMap::new();
     let mut previous = peak.at;
     for changes in events.chunk_by(|a, b| a.0 == b.0) {
         let at = changes[0].0;
+        let elapsed = at.timestamp_micros() - previous.timestamp_micros();
         if !active.is_empty() {
-            staffed_micros += at.timestamp_micros() - previous.timestamp_micros();
+            staffed_micros += elapsed;
+        }
+        if active_centers > 0 {
+            center_micros += elapsed;
         }
         previous = at;
         for &(_, starts, s) in changes {
+            let center = usize::from(s.suffix().eq_ignore_ascii_case("CTR"));
             if starts {
+                active_centers += center;
                 active.insert(s.cid, s);
             } else {
+                active_centers -= center;
                 active.remove(&s.cid);
             }
         }
@@ -89,6 +99,7 @@ pub fn measure(rows: &[&Session], artcc: Option<&str>) -> Staffing {
     Staffing {
         peak,
         staffed_micros,
+        center_micros,
         crews,
     }
 }

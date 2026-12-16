@@ -11,8 +11,8 @@ use serde::Serialize;
 use staffing::{Crew, Peak};
 use std::collections::BTreeMap;
 
-pub const CALCULATION_VERSION: &str = "1.0";
-pub const SCHEMA_VERSION: i32 = 1;
+pub const CALCULATION_VERSION: &str = "1.1";
+pub const SCHEMA_VERSION: i32 = 2;
 const ELIGIBLE_MICROS: i64 = 3_600_000_000;
 type Timestamp = DateTime<Utc>;
 
@@ -35,6 +35,12 @@ pub struct Session {
 }
 
 impl Session {
+    fn suffix(&self) -> &str {
+        self.callsign
+            .rsplit_once('_')
+            .map_or("", |(_, suffix)| suffix)
+    }
+
     fn micros(&self) -> i64 {
         self.stop.timestamp_micros() - self.start.timestamp_micros()
     }
@@ -63,6 +69,9 @@ pub struct Area {
     pub activity: Activity,
     pub controller_count: usize,
     pub staffed_seconds: f64,
+    pub staffing_coverage_percent: f64,
+    pub center_staffed_seconds: f64,
+    pub center_coverage_percent: f64,
     pub peak: Peak,
     pub controllers_at_network_peak: usize,
     pub comparisons: Comparisons,
@@ -141,7 +150,12 @@ fn normalize(rows: Vec<Session>, quality: &mut Quality) -> Result<Vec<Session>> 
     Ok(eligible)
 }
 
-fn scope(rows: &[&Session], artcc: Option<&str>, network_peak: Option<Timestamp>) -> Scope {
+fn scope(
+    rows: &[&Session],
+    artcc: Option<&str>,
+    network_peak: Option<Timestamp>,
+    window_micros: i64,
+) -> Scope {
     let mut staffing = staffing::measure(rows, artcc);
     let at = network_peak.unwrap_or(staffing.peak.at);
     let mut per_cid: BTreeMap<i32, Vec<&Session>> = BTreeMap::new();
@@ -196,6 +210,10 @@ fn scope(rows: &[&Session], artcc: Option<&str>, network_peak: Option<Timestamp>
             activity: summarize(rows),
             controller_count: controllers.len(),
             staffed_seconds: seconds(staffing.staffed_micros),
+            staffing_coverage_percent: 100.0 * staffing.staffed_micros as f64
+                / window_micros as f64,
+            center_staffed_seconds: seconds(staffing.center_micros),
+            center_coverage_percent: 100.0 * staffing.center_micros as f64 / window_micros as f64,
             peak: staffing.peak,
             controllers_at_network_peak: controllers
                 .values()
@@ -209,11 +227,13 @@ fn scope(rows: &[&Session], artcc: Option<&str>, network_peak: Option<Timestamp>
     }
 }
 
-pub fn calculate(sessions: Vec<Session>) -> Result<Report> {
+pub fn calculate(sessions: Vec<Session>, window: &crate::Window) -> Result<Report> {
+    // Count all elapsed time, including quiet periods at either end of a preview.
+    let window_micros = window.cutoff.timestamp_micros() - window.start.timestamp_micros();
     let mut quality = Quality::default();
     let sessions = normalize(sessions, &mut quality)?;
     let rows: Vec<_> = sessions.iter().collect();
-    let mut network = scope(&rows, None, None);
+    let mut network = scope(&rows, None, None, window_micros);
     let peak_at = network.stats.peak.at;
     quality.eligible_for_network_percentiles = network
         .controllers
@@ -239,7 +259,7 @@ pub fn calculate(sessions: Vec<Session>) -> Result<Report> {
     quality.unmapped_seconds = seconds(unmapped);
     let mut artccs = BTreeMap::new();
     for (id, local) in by_artcc {
-        let area = scope(&local, Some(id), Some(peak_at));
+        let area = scope(&local, Some(id), Some(peak_at), window_micros);
         for (cid, c) in &area.controllers {
             let best = &mut network.controllers.get_mut(cid).unwrap().biggest_crew;
             if let Some(crew) = &c.biggest_crew

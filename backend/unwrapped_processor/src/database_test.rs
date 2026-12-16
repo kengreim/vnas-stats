@@ -14,7 +14,8 @@ async fn snapshot_to_stored_preview() -> Result<()> {
             UNION ALL SELECT 'ZSU','ZSU','San Juan Center';
         CREATE TEMP TABLE facility_positions AS SELECT 'sector' AS id,'JSJ' AS facility_id, false AS is_active;
         CREATE TEMP TABLE callsign_sessions AS SELECT 1 AS id,'SJU' AS prefix,'APP' AS suffix
-            UNION ALL SELECT 2, 'SJU', 'aTis';
+            UNION ALL SELECT 2, 'SJU', 'aTis'
+            UNION ALL SELECT 3, 'SJU', 'CTR';
         CREATE TEMP TABLE controller_sessions AS
         SELECT cid AS id, cid, 'sector' AS primary_position_id, callsign_session_id,
                connected_callsign, is_observer, start_time, end_time,
@@ -22,7 +23,7 @@ async fn snapshot_to_stored_preview() -> Result<()> {
                tstzrange(start_time, end_time, '[)') AS active_span
         FROM (VALUES
             (1, 1, 'SJU_APP', false, '2025-12-31 23:30Z'::timestamptz, '2026-01-01 02:00Z'::timestamptz),
-            (2, 1, 'SJU_APP', false, '2026-01-01 00:10Z', NULL),
+            (2, 3, 'SJU_E_CTR', false, '2026-01-01 00:10Z', NULL),
             (3, 2, 'SJU_APP', false, '2026-01-01 00:10Z', NULL),
             (4, 1, 'SJU_A_ATis', false, '2026-01-01 00:10Z', NULL),
             (5, 1, 'SJU_APP', true, '2026-01-01 00:10Z', NULL),
@@ -41,7 +42,7 @@ async fn snapshot_to_stored_preview() -> Result<()> {
     )?;
     let rows = db::load(&mut tx, &window).await?;
     assert_eq!(rows.len(), 5);
-    let report = edition::calculate(rows)?;
+    let report = edition::calculate(rows, &window)?;
     let id = db::save(&mut tx, &window, &report).await?;
     let (network, area, person, local, quality): (Value, Value, Value, Value, Value) =
         sqlx::query_as(
@@ -59,6 +60,13 @@ async fn snapshot_to_stored_preview() -> Result<()> {
     assert_eq!(network["controllerCount"], 2);
     assert_eq!(network["activity"]["totalSeconds"].as_f64(), Some(4800.));
     assert_eq!(area["staffedSeconds"].as_f64(), Some(3600.));
+    assert_eq!(network["staffingCoveragePercent"].as_f64(), Some(100.));
+    assert_eq!(network["centerStaffedSeconds"].as_f64(), Some(1200.));
+    assert_eq!(
+        area["centerCoveragePercent"],
+        network["centerCoveragePercent"]
+    );
+    assert!((network["centerCoveragePercent"].as_f64().unwrap() - 100. / 3.).abs() < 1e-10);
     assert_eq!(person["firstCallsign"], "SJU_APP");
     assert_eq!(person["alreadyOnline"], true);
     assert_eq!(local["biggestCrew"]["count"], 2);

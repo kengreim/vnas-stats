@@ -19,7 +19,7 @@ fn shift(cid: i32, artcc: &str, start: i64, stop: i64) -> Session {
 
 #[test]
 fn handoff_has_no_phantom_peak_and_coverage_is_a_union() {
-    let r = calculate(vec![
+    let r = year_report(vec![
         shift(1, "ZOA", 0, 120),
         shift(2, "ZOA", 60, 180),
         shift(3, "ZOA", 120, 180),
@@ -41,18 +41,18 @@ fn calendar_splits_at_utc_midnight_and_handles_leap_year() {
     let mut s = shift(1, "ZOA", 0, 1);
     s.start = "2028-02-29T23:59:58Z".parse().unwrap();
     s.stop = "2028-03-01T00:00:03Z".parse().unwrap();
-    let r = calculate(vec![s]).unwrap();
+    let r = year_report(vec![s]).unwrap();
     let activity = &r.network.stats.activity;
     assert_eq!(activity.active_days, 2);
     assert_eq!(activity.monthly_seconds[1..3], [2., 3.]);
     assert_eq!(activity.busiest_day.to_string(), "2028-03-01");
-    let r = calculate(vec![shift(1, "ZOA", 0, 86400)]).unwrap();
+    let r = year_report(vec![shift(1, "ZOA", 0, 86400)]).unwrap();
     assert_eq!(r.network.stats.activity.active_days, 1);
 }
 
 #[test]
 fn reconnects_and_overlaps_preserve_actual_time() {
-    let r = calculate(vec![
+    let r = year_report(vec![
         shift(1, "ZOA", 0, 30),
         shift(1, "ZOA", 20, 40),
         shift(1, "ZOA", 45, 60),
@@ -62,7 +62,7 @@ fn reconnects_and_overlaps_preserve_actual_time() {
     assert_eq!(r.network.stats.activity.total_seconds, 55.);
     assert_eq!(r.network.stats.activity.session_count, 3);
     assert_eq!(r.network.stats.peak.count, 1);
-    assert!(calculate(vec![shift(1, "ZOA", 0, 30), shift(1, "ZLA", 20, 40)]).is_err());
+    assert!(year_report(vec![shift(1, "ZOA", 0, 30), shift(1, "ZLA", 20, 40)]).is_err());
 }
 
 #[test]
@@ -74,7 +74,7 @@ fn unmapped_time_still_counts_and_non_controlling_time_does_not() {
     observer.observer = true;
     let mut atis = shift(3, "ZOA", 0, 60);
     atis.atis = true;
-    let r = calculate(vec![missing, observer, atis, shift(4, "ZOA", 50, 50)]).unwrap();
+    let r = year_report(vec![missing, observer, atis, shift(4, "ZOA", 50, 50)]).unwrap();
     assert!(r.artccs.is_empty());
     assert_eq!(r.network.stats.controller_count, 1);
     assert_eq!(r.quality.unmapped_at_network_peak, 1);
@@ -87,12 +87,12 @@ fn unmapped_time_still_counts_and_non_controlling_time_does_not() {
         ),
         (1, 1, 1)
     );
-    assert!(calculate(vec![]).is_err());
+    assert!(year_report(vec![]).is_err());
 }
 
 #[test]
 fn network_peak_and_the_biggest_local_crew_can_differ() {
-    let r = calculate(vec![
+    let r = year_report(vec![
         shift(1, "ZOA", 0, 120),
         shift(2, "ZLA", 0, 60),
         shift(3, "ZLA", 0, 60),
@@ -116,7 +116,7 @@ fn thresholds_apply_per_scope_and_short_visits_still_count() {
         shift(21, "ZOA", 0, 3599),
         shift(20, "ZLA", 2400, 3600),
     ]);
-    let r = calculate(rows).unwrap();
+    let r = year_report(rows).unwrap();
     assert_eq!(r.network.stats.controller_count, 21);
     assert_eq!(r.quality.eligible_for_network_percentiles, 20);
     assert!(r.network.controllers[&21].comparisons.is_empty());
@@ -152,4 +152,51 @@ fn rank_counts_strictly_lower_peers_and_ties() {
         (3, 2, Some(85))
     );
     assert_eq!(groups[20]["hours"].percentile, Some(100));
+}
+
+fn year_report(rows: Vec<Session>) -> Result<Report> {
+    let year = rows
+        .first()
+        .map_or(2026, |s| chrono::Datelike::year(&s.start));
+    let end = format!("{}-01-01T00:00:00Z", year + 1).parse()?;
+    let window = crate::Window::new(crate::Options { year, cutoff: None }, end, end)?;
+    calculate(rows, &window)
+}
+
+#[test]
+fn center_coverage_counts_elapsed_time_across_artccs_including_quiet_edges() {
+    let center = |cid, area, start, stop, callsign: &str| Session {
+        callsign: callsign.into(),
+        ..shift(cid, area, start, stop)
+    };
+    let rows = vec![
+        Session {
+            observer: true,
+            ..center(1, "ZOA", 0, 100, "OAK_CTR")
+        },
+        shift(2, "ZOA", 10, 90),
+        center(3, "ZOA", 20, 50, "OAK_CTR"),
+        center(4, "ZLA", 30, 60, "LAX_E_ctr"),
+        center(5, "ZLA", 60, 70, "LAX_CTR"),
+        center(6, "ZLA", 70, 80, "LAX_CTR_APP"),
+        center(7, "ZLA", 80, 90, "LAX_XCTR"),
+    ];
+    let end = shift(1, "ZOA", 0, 100).stop;
+    let window = crate::Window::new(
+        crate::Options {
+            year: 2026,
+            cutoff: None,
+        },
+        end,
+        end,
+    )
+    .unwrap();
+    let r = calculate(rows, &window).unwrap();
+    let n = &r.network.stats;
+    assert_eq!(n.staffed_seconds, 80.);
+    assert_eq!(n.staffing_coverage_percent, 80.);
+    assert_eq!(n.center_staffed_seconds, 50.);
+    assert_eq!(n.center_coverage_percent, 50.);
+    assert_eq!(r.artccs["ZOA"].stats.center_coverage_percent, 30.);
+    assert_eq!(r.artccs["ZLA"].stats.center_coverage_percent, 40.);
 }

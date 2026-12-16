@@ -49,7 +49,9 @@ LIMIT 1;
 
 Each report has one network row, one row per ARTCC, one row per CID and one per CID and ARTCC worked. Controller rows are private. Each activity summary includes total controller-seconds, UTC day and month totals, distinct primary positions and the top three callsign groups. Staffed seconds count the union of controller intervals. The peak uses the earliest instant at maximum staffing. Personal highlights prefer a tied ARTCC record, then the earliest time, then ARTCC ID.
 
-Inspect the quality counts before review. A missing mapping retains time in personal and network totals. Overlaps on the same assignment count once. Conflicting simultaneous assignments abort the batch. The report stores the position mapping used for this run. Each year currently uses calculation version 1.0 and payload schema version 1. Version these independently when rules or payloads change.
+Both vNAS and ARTCC rows include two measures of time staffed. `staffingCoveragePercent` uses `staffedSeconds` for any eligible position. `centerCoveragePercent` uses `centerStaffedSeconds` for callsign groups ending in `_CTR` (case insensitive). Each percentage uses the full elapsed time from January 1 UTC to the cutoff, including quiet periods. Simultaneous positions count once, even across ARTCCs in the vNAS result. Center time is a subset of overall staffed time.
+
+Inspect the quality counts before review. A missing mapping retains time in personal and network totals. Overlaps on the same assignment count once. Conflicting simultaneous assignments abort the batch. The report stores the position mapping used for this run. The generator currently uses calculation version 1.1 and payload schema version 2. Version these independently when rules or payloads change.
 
 Generation reads a repeatable snapshot and commits all results together. Repeating a run creates a separate candidate. Only a full year can have a validation timestamp. Publication requires a matching year, ID and validation timestamp, and is outside the generator.
 

@@ -103,7 +103,7 @@ async fn generate(pool: &PgPool, options: Options) -> Result<uuid::Uuid> {
         now,
     )?;
     let sessions = db::load(&mut tx, &window).await?;
-    let report = edition::calculate(sessions)?;
+    let report = edition::calculate(sessions, &window)?;
     let id = db::save(&mut tx, &window, &report).await?;
     tx.commit().await?;
     let network = &report.network.stats;
@@ -125,6 +125,12 @@ async fn generate(pool: &PgPool, options: Options) -> Result<uuid::Uuid> {
         network.activity.total_seconds / 3600.0
     );
     println!("Peak of {} at {}", network.peak.count, network.peak.at);
+    println!(
+        "Any position staffed {:.2}% of the time, Center staffed {:.2}% ({:.2} hours)",
+        network.staffing_coverage_percent,
+        network.center_coverage_percent,
+        network.center_staffed_seconds / 3600.0
+    );
     println!(
         "Quality checks: {}",
         serde_json::to_string(&report.quality)?
