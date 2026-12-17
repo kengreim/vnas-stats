@@ -11,13 +11,21 @@ export const TopNavbar = () => (
       <a href="/" class="shrink-0">
         <img class="w-24 sm:w-40 lg:w-48" src="/images/logo.png" alt="vNAS Stats" />
       </a>
-      <a
-        href="/ironmic/2026/1"
-        class="text-xs font-bold text-muted-foreground transition-colors hover:text-primary md:text-base"
-      >
-        <span class="sm:hidden">Jan 2026</span>
-        <span class="hidden sm:inline">January 2026 Iron Mic</span>
-      </a>
+      <div class="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-5">
+        <a
+          href="/unwrapped"
+          class="text-xs font-bold text-emerald-800 hover:text-emerald-950 md:text-base"
+        >
+          Unwrapped
+        </a>
+        <a
+          href="/ironmic/2026/1"
+          class="text-xs font-bold text-muted-foreground transition-colors hover:text-primary md:text-base"
+        >
+          <span class="lg:hidden">Jan 2026</span>
+          <span class="hidden lg:inline">January 2026 Iron Mic</span>
+        </a>
+      </div>
       <div class="ml-auto flex items-center gap-6">
         <div class="hidden lg:block">
           <FullNav />

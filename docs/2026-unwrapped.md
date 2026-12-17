@@ -64,7 +64,7 @@ Open with the most controllers ever on position together during 2026. Then pull 
 | 3 · A day in vNAS | A 24-hour UTC chart answers “When do the scopes light up?” For each hour of the clock, divide controller-seconds by observed seconds across the year. Mark the hour with the highest average crew. |
 | 4 · The busiest day | Highlight the UTC day with the most controller-hours on a year calendar. Show how many distinct controllers worked that day. The day with the largest total can differ from the instant with the largest crew. |
 | 5 · Across the country | Show each ARTCC's share of vNAS controller-hours. Tap a row to open its story. Show unattributed time separately so the shares reconcile. |
-| 6 · Your turn | A downloadable public summary with headcount, controller-hours and peak crew. Offer **Copy vNAS link**, **Explore an ARTCC** and **See my year**. |
+| 6 · Your turn | A public summary with headcount, controller-hours, peak crew and Center coverage. Offer **Copy image** and **Save PNG**. Offer **Copy vNAS link**, **Explore an ARTCC** and **See my year**. |
 
 Connect all three views with the same instant. The public story might show **186** controllers, ZOA's card might say **“14 of them were here”**, and an eligible controller might see **“You were one of the 186.”** Keep the last message in the private recap. Show an ARTCC's own annual peak separately if it happened at another time.
 
@@ -77,7 +77,7 @@ Connect all three views with the same instant. The public story might show **186
 | 3 · Familiar ground | “You spent **42 hours** on OAK_TWR.” Show the top three callsign groups by time and the number of distinct primary positions worked. | “**OAK_TWR** had **1,208 hours** of staffing.” Show the top three callsign groups by time staffed. |
 | 4 · The rhythm | “August was your busiest month, with **24 hours** on frequency.” Draw twelve monthly bars. | “On August 14, ZOA logged **96 controller-hours** in one day.” Highlight the busiest day on the calendar. |
 | 5 · Biggest crew | “You were there.” Highlight the viewer's interval on a short staffing timeline around their personal peak. | “**18 controllers** were on position together at **23:42Z on August 14**.” Use the same timeline without the viewer's interval. |
-| 6 · Sign-off | One portrait image with total time, days, top callsign group and biggest crew. Offer **Share my Unwrapped**, **Save image**, **Replay** and **See ZOA's year**. | One portrait image with controller count, controller-hours, staffed hours and peak crew. Offer **Save image**, **Copy ARTCC link** and **See my year**. |
+| 6 · Sign-off | One portrait image with total time, days, top callsign group and biggest crew. Offer **Share my Unwrapped**, **Copy image**, **Save PNG**, **Replay** and **See ZOA's year**. | One portrait image with controller count, controller-hours, staffed hours and peak crew. Offer **Copy image**, **Save PNG**, **Copy ARTCC link** and **See my year**. |
 
 ### Percentile comparisons
 
@@ -114,7 +114,9 @@ Use a dark radar scope, thin range rings and bright data tags. Reveal each figur
 
 Keep the story self-paced. Support tap, visible Back and Next buttons, keyboard navigation, a progress indicator, reduced motion and a readable full summary. Design for a phone first. Keep labels and numbers legible in a Discord thumbnail.
 
-Generate the controller's image in the browser from a short list of approved fields. Show a preview before download. Leave out names, CIDs, exact shift times and private links. Offer a text equivalent for sharing. ARTCC and vNAS recaps get public permalinks.
+The [summary card](../frontend/src/unwrapped/ShareCard.tsx) previews the same 1080 × 1350 PNG used by **Copy image**, **Save PNG** and the native share sheet where supported. The viewer can paste directly into chat with Ctrl+V or Cmd+V. Keep the download available when clipboard access is blocked. Provide a selectable text equivalent.
+
+Render in the browser from the [approved summary fields](../frontend/src/unwrapped/summary.ts). Keep names, CIDs, shift times, private links and account controls out of the image and filename. Mark partial and development editions as previews. Copying, saving or sharing a file never creates a public link. A pasted image remains a snapshot even if the report changes or the owner revokes a link.
 
 ### Personal share links
 
@@ -218,6 +220,8 @@ The [Unwrapped router](../backend/data_api/src/v1/unwrapped/router.rs) is mounte
 #### Local rehearsal
 
 Build with `cargo run --locked -p data_api --features unwrapped-preview` from `backend/` using the existing API settings, OAuth credentials and [development database connection](../backend/unwrapped_processor/README.md#run-against-the-development-snapshot). Set `VNAS_UNWRAPPED_PREVIEW_REPORT_ID` to the UUID from the development generator. This build binds the API to `127.0.0.1:8080`. Keep it local. The extra prefix `/v1/unwrapped/preview/{year}` supports `/vnas`, `/artccs`, `/artccs/{id}` and the authenticated `/me` for that one unvalidated report. Responses have `report.preview = true` and disallow storage. Standard builds omit the preview routes. The regular year picker only lists publications.
+
+With the preview API running, use `VITE_UNWRAPPED_PREVIEW_YEAR=2026 pnpm dev` in `frontend/` and open `/unwrapped`. The development frontend uses the preview endpoints for that year. Production builds always use the published API.
 
 Run `cargo test --locked -p data_api -- unwrapped --include-ignored` with the development connection after generating a preview for an unpublished year. The publication test rolls back its synthetic editions. The request tests use in-memory sessions and never contact VATSIM.
 
