@@ -73,14 +73,26 @@ async fn https_sessions_issue_secure_host_only_cookies() {
     assert!(!cookie.contains("Domain="));
 }
 
-// Only compiled into the Rust test binary. No database or real VATSIM credentials.
+// The default browser suite is offline. The optional sharing test connects only
+// to the disposable local database provisioned by the integration script.
 #[tokio::test]
 #[ignore = "loopback server started by the frontend Playwright suite"]
 async fn playwright_server() {
     if std::env::var("VNAS_PLAYWRIGHT").as_deref() != Ok("1") {
         return;
     }
-    let app = application(test_state(), MemoryStore::default(), false)
+    let mut state = test_state();
+    if let Ok(port) = std::env::var("VNAS_PLAYWRIGHT_PG_PORT") {
+        let port: u16 = port.parse().unwrap();
+        let options = sqlx::postgres::PgConnectOptions::new()
+            .host("127.0.0.1")
+            .port(port)
+            .username("postgres")
+            .password(&std::env::var("VNAS_PLAYWRIGHT_PG_PASSWORD").unwrap())
+            .database("vnas_playwright");
+        state.db.pool = sqlx::PgPool::connect_with(options).await.unwrap();
+    }
+    let app = application(state, MemoryStore::default(), false)
         .route("/mock/authorize", get(authorize))
         .route("/mock/token", post(token))
         .route("/mock/user", get(user));

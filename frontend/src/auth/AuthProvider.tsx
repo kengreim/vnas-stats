@@ -88,7 +88,8 @@ function createAuth() {
   }
 
   onSettled(() => {
-    if (import.meta.env.VITE_PUBLIC_ONLY === "true") return;
+    if (import.meta.env.VITE_PUBLIC_ONLY === "true" || location.pathname.includes("/share/"))
+      return;
     void refresh();
     const restore = (event: PageTransitionEvent) => {
       if (event.persisted) {

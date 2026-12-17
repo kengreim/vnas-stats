@@ -1,10 +1,10 @@
-import { createSignal, onSettled, Show, type ParentProps } from "solid-js";
+import { createSignal, createEffect, Show, type ParentProps } from "solid-js";
 import { makePoster } from "./poster";
 import { summaryText, type Summary } from "./summary";
 
 type Image = { file: File; url: string };
 
-export function ShareCard(props: ParentProps<{ card: Summary }>) {
+export function ShareCard(props: ParentProps<{ card: Summary; suffix?: string }>) {
   const [image, setImage] = createSignal<Image | null>(null);
   const [message, setMessage] = createSignal("");
   const [failed, setFailed] = createSignal(false);
@@ -16,26 +16,28 @@ export function ShareCard(props: ParentProps<{ card: Summary }>) {
 
   // The parent keys this component by summary. Prepare the PNG before the click so
   // clipboard.write can run within the browser's user activation window.
-  onSettled(() => {
-    const card = props.card;
-    let disposed = false;
-    let url: string | undefined;
-    makePoster(card)
-      .then((blob) => {
-        if (disposed) return;
-        const filename = `vnas-unwrapped-${card.year}-${card.subject.toLowerCase().replace(/ /g, "-")}.png`;
-        const file = new File([blob], filename, { type: "image/png" });
-        url = URL.createObjectURL(file);
-        setImage({ file, url });
-      })
-      .catch(() => {
-        if (!disposed) setFailed(true);
-      });
-    return () => {
-      disposed = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  });
+  createEffect(
+    () => ({ card: props.card, suffix: props.suffix }),
+    ({ card, suffix }) => {
+      let disposed = false;
+      let url: string | undefined;
+      makePoster(card)
+        .then((blob) => {
+          if (disposed) return;
+          const filename = `vnas-unwrapped-${card.year}-${card.subject.toLowerCase().replace(/ /g, "-")}${suffix ? "-" + suffix.toLowerCase().replace(/ /g, "-") : ""}.png`;
+          const file = new File([blob], filename, { type: "image/png" });
+          url = URL.createObjectURL(file);
+          setImage({ file, url });
+        })
+        .catch(() => {
+          if (!disposed) setFailed(true);
+        });
+      return () => {
+        disposed = true;
+        if (url) URL.revokeObjectURL(url);
+      };
+    },
+  );
 
   async function copy(file: File) {
     try {
@@ -58,7 +60,7 @@ export function ShareCard(props: ParentProps<{ card: Summary }>) {
   const button =
     "inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 font-semibold text-slate-800 hover:bg-slate-100";
   return (
-    <div class="grid items-center gap-x-16 gap-y-4 md:grid-cols-2 md:gap-y-6">
+    <div class="uw-split grid items-center gap-x-12 gap-y-4 md:grid-cols-2 md:gap-y-5">
       <div class="md:col-start-1">{props.children}</div>
       <div class="mx-auto aspect-[4/5] w-full max-w-[420px] overflow-hidden rounded-2xl bg-[#082a30] shadow-xl md:col-start-2 md:row-span-2 md:row-start-1">
         <Show

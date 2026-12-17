@@ -1,18 +1,13 @@
 import { useParams } from "@solidjs/router";
 import { useQuery } from "@tanstack/solid-query";
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, For, Show, snapshot } from "solid-js";
 import { apiUrl } from "~/api";
 import { RequireAuth, useAuth } from "~/auth/AuthProvider";
 import { Layout } from "~/components/layout/Layout";
-import { ShareCard } from "./ShareCard";
-import {
-  personalSummary,
-  publicSummary,
-  type Area,
-  type Edition,
-  type PersonalReport,
-  type PublicReport,
-} from "./summary";
+import { LinkManager } from "./Sharing";
+import { StoryView } from "./Story";
+import { publicStory, personalStory } from "./stories";
+import { type Area, type Edition, type PersonalReport, type PublicReport } from "./summary";
 
 const preview = import.meta.env.DEV && Number(import.meta.env.VITE_UNWRAPPED_PREVIEW_YEAR);
 const base = preview ? "/v1/unwrapped/preview" : "/v1/unwrapped";
@@ -45,58 +40,51 @@ function Recap(props: { view: View }) {
     queryFn: async ({ signal }) => {
       if (personal) {
         const data = await read<PersonalReport>(await auth.privateRequest(path, { signal }));
-        return data?.report.schemaVersion === 3 ? personalSummary(data) : null;
+        return data?.report.schemaVersion === 3 ? personalStory(data) : null;
       }
       const data = await read<PublicReport>(
         await fetch(apiUrl(path), { credentials: "omit", signal }),
       );
-      return data?.report.schemaVersion === 3 ? publicSummary(data) : null;
+      return data?.report.schemaVersion === 3 ? publicStory(data) : null;
     },
     retry: false,
     refetchOnWindowFocus: false,
   }));
-  const description = () => {
-    if (personal)
-      return "Your image includes only the stats shown here. Copying it won’t create a public link.";
-    if (resource === "vnas")
-      return "Peak crew is the most controllers online at once. Center coverage is the share of time with at least one Center staffed.";
-    return "Controller time adds everyone’s shifts together. Time staffed counts overlapping shifts once.";
-  };
+  // Each edition is immutable. Rebuild the entire viewer if the API supplies a correction.
+  const edition = createMemo(() => snapshot(query.data));
   return (
     <Show
       keyed
-      when={query.data}
+      when={edition()}
       fallback={
-        <p class="py-12">
-          {personal
-            ? "No eligible controlling time was recorded for your account this year."
-            : "There’s no shareable summary for this selection. Try the vNAS view."}
-        </p>
+        <div class="py-12">
+          <p>
+            {personal
+              ? "No eligible controlling time was recorded this year. Only non-observer, non-ATIS time in the UTC reporting window counts."
+              : "There’s no shareable summary for this selection. Try the vNAS view."}
+          </p>
+          <a class="mr-5 underline" href={`/unwrapped/${year}`}>
+            See the vNAS recap
+          </a>
+          <Show when={personal}>
+            <a class="underline" href="mailto:admin@vnas-stats.com">
+              Report missing time
+            </a>
+          </Show>
+          <Show when={personal && !preview}>
+            <LinkManager year={year} />
+          </Show>
+        </div>
       }
     >
-      {(card) => (
-        <ShareCard card={card}>
-          <p class="mb-1 font-mono text-sm font-semibold tracking-widest text-emerald-800 uppercase md:mb-3">
-            {card.year} Unwrapped {card.preview && " · Preview"}
-          </p>
-          <h1 class="text-3xl font-extrabold tracking-tight text-balance md:text-4xl lg:text-6xl">
-            {personal
-              ? "My year on position"
-              : resource === "vnas"
-                ? "A year across vNAS"
-                : `A year at ${card.subject}`}
-          </h1>
-          <p class="mt-3 text-sm leading-relaxed text-slate-600 md:mt-5 md:text-base">
-            {description()}
-          </p>
-        </ShareCard>
-      )}
+      {(story) => <StoryView story={story} />}
     </Show>
   );
 }
 
 function EditionView(props: { view: View; years: number[] }) {
   const { year, resource } = props.view;
+  const auth = useAuth();
   const areas = publicQuery<{ artccs: Area[] }>(`${base}/${year}/artccs`);
   const link = (y: number, route: string) =>
     `/unwrapped/${y}${route === "vnas" ? "" : "/" + route}`;
@@ -104,7 +92,7 @@ function EditionView(props: { view: View; years: number[] }) {
     "max-w-full min-w-0 cursor-pointer truncate rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold";
   return (
     <>
-      <div class="mb-5 flex items-center gap-3 border-b border-slate-200 pb-4 md:mb-8">
+      <div class="mb-4 flex items-center gap-3">
         <span class="mr-auto hidden text-lg font-bold tracking-tight sm:inline">
           Year in review
         </span>
@@ -144,6 +132,15 @@ function EditionView(props: { view: View; years: number[] }) {
           when={import.meta.env.VITE_PUBLIC_ONLY !== "true"}
           fallback={<p>Sign-in is disabled in public preview mode.</p>}
         >
+          <Show when={!auth.user()}>
+            <div class="pt-10 pb-5">
+              <h1 class="text-3xl font-bold">Your {year} on position</h1>
+              <p class="mt-3 max-w-xl">
+                Sign in with VATSIM to see your shifts, favorite callsigns and busiest days. Your
+                recap stays private until you choose what to share.
+              </p>
+            </div>
+          </Show>
           <RequireAuth>
             <Recap view={props.view} />
           </RequireAuth>
@@ -196,7 +193,7 @@ export function Unwrapped(props: { personal?: boolean }) {
   return (
     <Layout>
       <section
-        class="mx-auto max-w-5xl px-5 py-4 text-slate-900 sm:px-10 md:py-10"
+        class="mx-auto max-w-5xl px-5 py-4 text-slate-900 sm:px-10 md:py-6"
         style={{ "font-family": '"Plus Jakarta Sans Variable", sans-serif' }}
       >
         <Editions personal={props.personal} />

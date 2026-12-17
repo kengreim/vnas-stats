@@ -8,6 +8,6 @@ ARG VITE_API_BASE_URL=https://api.vnas-stats.com
 RUN pnpm run build
 
 FROM nginx:alpine
-RUN printf '%s\n' 'server { listen 8000; root /usr/share/nginx/html; location / { try_files $uri $uri/ /index.html; } }' > /etc/nginx/conf.d/default.conf
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 EXPOSE 8000

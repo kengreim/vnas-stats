@@ -114,7 +114,7 @@ Use a dark radar scope, thin range rings and bright data tags. Reveal each figur
 
 Keep the story self-paced. Support tap, visible Back and Next buttons, keyboard navigation, a progress indicator, reduced motion and a readable full summary. Design for a phone first. Keep labels and numbers legible in a Discord thumbnail.
 
-The [summary card](../frontend/src/unwrapped/ShareCard.tsx) previews the same 1080 × 1350 PNG used by **Copy image**, **Save PNG** and the native share sheet where supported. The viewer can paste directly into chat with Ctrl+V or Cmd+V. Keep the download available when clipboard access is blocked. Provide a selectable text equivalent.
+Each [story chapter](../frontend/src/unwrapped/stories.ts) and explicitly selected comparison has a [share card](../frontend/src/unwrapped/ShareCard.tsx). Its preview uses the same 1080 × 1350 PNG as **Copy image**, **Save PNG** and the native share sheet where supported. Paste directly into chat with Ctrl+V or Cmd+V. A download and selectable text remain available when clipboard access is blocked.
 
 Render in the browser from the [approved summary fields](../frontend/src/unwrapped/summary.ts). Keep names, CIDs, shift times, private links and account controls out of the image and filename. Mark partial and development editions as previews. Copying, saving or sharing a file never creates a public link. A pasted image remains a snapshot even if the report changes or the owner revokes a link.
 
@@ -239,7 +239,9 @@ Run `cargo test --locked -p data_api -- unwrapped --include-ignored` with the de
 
 #### Personal share configuration
 
-[Sharing](../backend/data_api/src/v1/unwrapped/handlers/sharing.rs) is disabled by default. Apply the [share-link migration](../backend/shared/migrations/20261216010000_create_unwrapped_share_links.sql) through the normal migration process. Before enabling sharing for users, review the current [privacy notice](../frontend/src/components/Privacy.tsx), implement the frontend share page, and exclude token paths from server, proxy and analytics logs. The current notice describes public statistics as anonymous aggregates.
+[Sharing](../backend/data_api/src/v1/unwrapped/handlers/sharing.rs) is disabled by default. Apply the [share-link migration](../backend/shared/migrations/20261216010000_create_unwrapped_share_links.sql) through the normal migration process. Review the [privacy notice](../frontend/src/components/Privacy.tsx) and exclude both the frontend and API token paths from server, proxy and analytics logs. The [nginx configuration](../frontend/nginx.conf) disables access logging on the frontend token route. Check the deployed site's headers and any upstream logging separately.
+
+The [owner controls and anonymous page](../frontend/src/unwrapped/Sharing.tsx) use the same filtered preview. Test the full flow with `pnpm test:postgres` from `frontend/` before rollout. On the target host check a direct visit to `/unwrapped/2026/share/{token}` in a signed-out browser, verify no-store, noindex and no-referrer, then revoke the link and reload.
 
 Set `VNAS_UNWRAPPED_SHARE_ORIGIN` to the exact frontend origin, such as `https://stats.example.org` or `http://localhost:3000`. HTTPS is required except on loopback. This origin determines the share URL and must match the browser's `Origin` header on all management writes. Use the same origin as the configured frontend login success URL. No share route accepts a preview report. Share reads return the selected fields from the current publication. All management and share responses request no storage, no indexing and no referrer.
 

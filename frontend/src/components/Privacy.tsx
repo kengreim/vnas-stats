@@ -78,9 +78,16 @@ export const Privacy = () => {
           <p>
             In the normal course of authenticating with vNAS Stats via VATSIM Connect, certain
             personal statistical information may be collected. This information includes, but is not
-            limited to, name, CID and time of connection. This information will not be shared
-            publicly or with 3rd parties, but statistical information may be aggregated and shared
-            in an anonymized manner.
+            limited to, name, CID and time of connection. We publish aggregate statistics. Your
+            personal Unwrapped recap is private unless you choose to share selected statistics.
+          </p>
+          <p>
+            Copying or saving a recap image happens in your browser. Creating a public link lets
+            anyone with that link view and forward the selected statistics. The link does not
+            include your name, CID or exact shift times. People who know your activity may still
+            recognize you. We store your selections and a hash of the link token. You can edit,
+            replace or revoke a link from your recap. Revoking a link prevents future visits but
+            cannot remove copies that others saved.
           </p>
           <h3 id="5-data-retention">5. Data Retention</h3>
           <p>

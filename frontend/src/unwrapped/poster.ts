@@ -101,9 +101,22 @@ export async function makePoster(card: Summary): Promise<Blob> {
   text("vNAS Stats", 80, 1290, 42, pale, 360);
   text("vnas-stats.com", 1000, 1288, 34, mint, 500, true, true);
   return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error("PNG unavailable"))),
-      "image/png",
-    );
+    // Some browsers defer toBlob until an idle frame, even on a detached canvas.
+    // Fall back to synchronous encoding only when that callback stalls.
+    const timer = window.setTimeout(() => {
+      try {
+        const data = atob(canvas.toDataURL("image/png").split(",")[1]);
+        const bytes = new Uint8Array(data.length);
+        for (let i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i);
+        resolve(new Blob([bytes], { type: "image/png" }));
+      } catch (error) {
+        reject(error);
+      }
+    }, 1200);
+    canvas.toBlob((blob) => {
+      window.clearTimeout(timer);
+      if (blob) resolve(blob);
+      else reject(new Error("PNG unavailable"));
+    }, "image/png");
   });
 }
