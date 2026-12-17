@@ -1,3 +1,4 @@
+use crate::browser::{Origin, check_origin, private};
 use crate::state::AppState;
 use crate::v1::handlers::auth::{callback, login, logout, me};
 use crate::v1::handlers::stats::{get_activity_timeseries, get_iron_mic_stats};
@@ -5,20 +6,31 @@ use crate::v1::middleware::auth::require_auth;
 use crate::v1::unwrapped;
 use axum::Router;
 use axum::middleware::from_fn_with_state;
-use axum::routing::get;
+use axum::routing::{get, post};
+use axum::{Extension, middleware};
 
 pub fn router(state: AppState) -> Router<AppState> {
+    let frontend = Origin(
+        state
+            .oauth
+            .frontend_login_success_url
+            .origin()
+            .ascii_serialization(),
+    );
     Router::<AppState>::new()
+        .route("/auth/logout", post(logout))
+        .route_layer(middleware::from_fn(check_origin))
+        .layer(Extension(frontend))
         .route("/auth/login", get(login))
         .route("/auth/callback", get(callback))
-        .route("/auth/logout", get(logout))
         .route("/auth/me", get(me))
+        .merge(protected_routes(&state))
+        .layer(middleware::map_response(private))
         .route("/callsigns/top", get(get_iron_mic_stats))
         .nest(
             "/unwrapped",
             unwrapped::router().with_state(state.db.clone()),
         )
-        .merge(protected_routes(&state))
 }
 
 pub fn protected_routes(state: &AppState) -> Router<AppState> {

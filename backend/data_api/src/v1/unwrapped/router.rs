@@ -2,9 +2,9 @@ use super::{
     handlers::{artcc, controller, network, sharing, years},
     models::Source,
 };
+use crate::browser::{Origin, check_origin, private};
 use crate::state::Db;
 use crate::v1::{error::ApiError, session};
-use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::{
     Extension, Router,
     extract::Request,
@@ -74,37 +74,6 @@ async fn authenticate(
     Ok(next.run(request).await)
 }
 
-async fn private(mut response: Response) -> Response {
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-store"),
-    );
-    response.headers_mut().insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-    response.headers_mut().insert(
-        "x-robots-tag",
-        HeaderValue::from_static("noindex, nofollow"),
-    );
-    response
-}
-
-#[derive(Clone)]
-pub(super) struct Origin(pub String);
-
-impl Origin {
-    pub(super) fn parse(value: &str) -> Option<Self> {
-        let url = reqwest::Url::parse(value).ok()?;
-        let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if url.scheme() != "https" && !(local && url.scheme() == "http") {
-            return None;
-        }
-        let origin = url.origin().ascii_serialization();
-        (value.trim_end_matches('/') == origin).then_some(Self(origin))
-    }
-}
-
 pub(super) fn sharing_routes(origin: Origin) -> Router<Db> {
     let manage = Router::new()
         .route(
@@ -122,20 +91,4 @@ pub(super) fn sharing_routes(origin: Origin) -> Router<Db> {
         .route("/{year}/share/{token}", get(sharing::read))
         .layer(middleware::map_response(private))
         .merge(owner_routes(manage))
-}
-
-async fn check_origin(
-    Extension(origin): Extension<Origin>,
-    request: Request,
-    next: Next,
-) -> Result<Response, StatusCode> {
-    if !matches!(*request.method(), Method::GET | Method::HEAD) {
-        let mut origins = request.headers().get_all(header::ORIGIN).iter();
-        if origins.next().and_then(|v| v.to_str().ok()) != Some(origin.0.as_str())
-            || origins.next().is_some()
-        {
-            return Err(StatusCode::FORBIDDEN);
-        }
-    }
-    Ok(next.run(request).await)
 }

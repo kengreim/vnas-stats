@@ -8,7 +8,7 @@ const SHARES: &str = "/9002/me/shares";
 fn app(pool: PgPool) -> Router {
     router::public_routes()
         .merge(router::sharing_routes(
-            router::Origin::parse(ORIGIN).unwrap(),
+            crate::browser::Origin::parse(ORIGIN).unwrap(),
         ))
         .with_state(Db { pool })
 }
@@ -43,9 +43,9 @@ async fn require_auth_and_exact_origin_before_writes() {
         }
         send(&app, req, Some(1), StatusCode::FORBIDDEN).await;
     }
-    assert!(router::Origin::parse("http://recap.example").is_none());
-    assert!(router::Origin::parse("https://recap.example/path").is_none());
-    assert!(router::Origin::parse("http://localhost:3000").is_some());
+    assert!(crate::browser::Origin::parse("http://recap.example").is_none());
+    assert!(crate::browser::Origin::parse("https://recap.example/path").is_none());
+    assert!(crate::browser::Origin::parse("http://localhost:3000").is_some());
     assert!(
         serde_json::from_value::<crate::v1::unwrapped::models::Selection>(
             json!({"fields":["cid"]})
