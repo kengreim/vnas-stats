@@ -19,7 +19,6 @@ export type Timeline = { end: string; points: Peak[] };
 export type Contribution = Area & {
   totalSeconds: number | null;
   hoursPercent: number | null;
-  controllersAtNetworkPeak: number | null;
 };
 export type Activity = {
   longestActiveDayStreak: number;
@@ -37,7 +36,6 @@ export type Activity = {
 export type Aggregate = {
   staffingCoveragePercent: number;
   centerStaffedSeconds: number;
-  controllersAtNetworkPeak: number;
   busiestDayControllerCount: number;
   comparisons: Comparisons;
   peakTimeline: Timeline;
@@ -78,7 +76,6 @@ export type PublicReport = {
   name?: string;
   artccs?: Contribution[];
   unattributedSeconds?: number;
-  unattributedAtNetworkPeak?: number;
 };
 export type PersonalReport = {
   report: Edition;
@@ -121,7 +118,7 @@ export function publicSummary({ report, stats, id }: PublicReport): Summary | nu
     headline: ["Controller time", duration(stats.activity.totalSeconds)],
     details: [
       ["Controllers", count(stats.controllerCount)],
-      ["Peak crew", count(stats.peak.count)],
+      ["Peak staffing", count(stats.peak.count)],
       id
         ? ["Time staffed", duration(stats.staffedSeconds)]
         : ["Center coverage", `${stats.centerCoveragePercent.toFixed(2)}%`],
@@ -140,7 +137,7 @@ export function personalSummary({ report, stats }: PersonalReport): Summary {
       ["Active days", count(activity.activeDays)],
       top ? ["Top callsign", top] : ["Sessions", count(activity.sessionCount)],
       stats.biggestCrew
-        ? ["Biggest crew", count(stats.biggestCrew.count)]
+        ? ["Peak on my shift", count(stats.biggestCrew.count)]
         : ["Positions worked", count(activity.positionCount)],
     ],
   };

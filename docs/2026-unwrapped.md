@@ -4,7 +4,7 @@
 
 Give every controller a moment they remember, every ARTCC a story its members can tell together and everyone a way to see what the entire vNAS community achieved.
 
-> **You were there.** On August 14 at 23:42Z, you were on OAK_TWR with 17 other controllers across ZOA. That was ZOA's biggest crew of 2026.
+> **You were there.** On August 14 at 23:42Z, you were on OAK_TWR with 17 other controllers across ZOA. That was ZOA's peak staffing for 2026.
 
 The controller can open ZOA's public story at that moment. A friend following the public link sees the staffing peak and can sign in to find their own moment. No participant list is needed. All numbers, dates and activity in these examples are fictional.
 
@@ -59,14 +59,14 @@ Open with the most controllers ever on position together during 2026. Then pull 
 
 | Card | Story and visualization |
 | --- | --- |
-| 1 · One moment | “At 01:14Z on October 17, **186 controllers** were on position across **21 ARTCCs**.” Plot a one-hour staffing timeline and show each ARTCC's count at that exact instant. |
+| 1 · One moment | “At 01:14Z on October 17, **186 controllers** were on position across **21 ARTCCs**.” Plot a one-hour staffing timeline. |
 | 2 · Everyone who showed up | Reveal unique controllers, total controller-hours and distinct primary positions. Count a visitor just once across vNAS. Show how often at least one position was staffed and how often at least one Center was staffed. |
-| 3 · A day in vNAS | A 24-hour UTC chart answers “When do the scopes light up?” For each hour of the clock, divide controller-seconds by observed seconds across the year. Mark the hour with the highest average crew. |
-| 4 · The busiest day | Highlight the UTC day with the most controller-hours on a year calendar. Show how many distinct controllers worked that day. The day with the largest total can differ from the instant with the largest crew. |
+| 3 · A day in vNAS | A 24-hour UTC chart answers “When do the scopes light up?” For each hour of the clock, divide controller-seconds by observed seconds across the year. Mark the hour with the most controllers on average. |
+| 4 · The busiest day | Highlight the UTC day with the most controller-hours on a year calendar. Show how many distinct controllers worked that day. The day with the largest total can differ from the instant with the highest staffing. |
 | 5 · Across the country | Show each ARTCC's share of vNAS controller-hours. Tap a row to open its story. Show unattributed time separately so the shares reconcile. |
-| 6 · Your turn | A public summary with headcount, controller-hours, peak crew and Center coverage. Offer **Copy image** and **Save PNG**. Offer **Copy vNAS link**, **Explore an ARTCC** and **See my year**. |
+| 6 · Your turn | A public summary with headcount, controller-hours, peak staffing and Center coverage. Offer **Copy image** and **Save PNG**. Offer **Copy vNAS link**, **Explore an ARTCC** and **See my year**. |
 
-Connect all three views with the same instant. The public story might show **186** controllers, ZOA's card might say **“14 of them were here”**, and an eligible controller might see **“You were one of the 186.”** Keep the last message in the private recap. Show an ARTCC's own annual peak separately if it happened at another time.
+Show each ARTCC's total controller time and share of the reporting period's network hours. Use horizontal bars to compare the shares. Keep the network peak on the vNAS timeline and each ARTCC's own peak on its local timeline. Controllers who were on position during the network peak can see that in their private recap.
 
 ### Controller and ARTCC stories
 
@@ -76,8 +76,8 @@ Connect all three views with the same instant. The public story might show **186
 | 2 · Time on frequency | “You controlled for **126h 18m** across **63 days**.” Reveal the active days on a calendar. | “Together you put in **12,480 controller-hours**. Someone was on position for **4,102 hours**.” Show how simultaneous shifts overlap. |
 | 3 · Familiar ground | “You spent **42 hours** on OAK_TWR.” Show the top three callsign groups by time and the number of distinct primary positions worked. | “**OAK_TWR** had **1,208 hours** of staffing.” Show the top three callsign groups by time staffed. |
 | 4 · The rhythm | “August was your busiest month, with **24 hours** on frequency.” Draw twelve monthly bars. | “On August 14, ZOA logged **96 controller-hours** in one day.” Highlight the busiest day on the calendar. |
-| 5 · Biggest crew | “You were there.” Highlight the viewer's interval on a short staffing timeline around their personal peak. | “**18 controllers** were on position together at **23:42Z on August 14**.” Use the same timeline without the viewer's interval. |
-| 6 · Sign-off | One portrait image with total time, days, top callsign group and biggest crew. Offer **Share my Unwrapped**, **Copy image**, **Save PNG**, **Replay** and **See ZOA's year**. | One portrait image with controller count, controller-hours, staffed hours and peak crew. Offer **Copy image**, **Save PNG**, **Copy ARTCC link** and **See my year**. |
+| 5 · Peak staffing | “You were there.” Highlight the viewer's interval on a short staffing timeline around their personal peak. | “**18 controllers** were on position together at **23:42Z on August 14**.” Use the same timeline without the viewer's interval. |
+| 6 · Sign-off | One portrait image with total time, days, top callsign group and peak staffing during a shift. Offer **Share my Unwrapped**, **Copy image**, **Save PNG**, **Replay** and **See ZOA's year**. | One portrait image with controller count, controller-hours, staffed hours and peak staffing. Offer **Copy image**, **Save PNG**, **Copy ARTCC link** and **See my year**. |
 
 ### Percentile comparisons
 
@@ -102,17 +102,17 @@ Apply the 3,600-second minimum to cumulative unrounded time per comparison group
 
 ### Make the highlight work for everyone
 
-- **Matched the ARTCC peak** — Use “You were there” if the viewer's biggest crew matched that ARTCC's maximum. Link to the matching peak, even if the public recap defaults to a different tie.
-- **Worked a different shift** — “Your biggest crew was at ZOA. You and 11 others were on together.” Link to the ARTCC recap without implying the viewer was present at its annual peak.
-- **Only worked solo** — Celebrate their most active day or a return to a familiar position. Skip the crew comparison.
+- **Matched the ARTCC peak** — Use “You were there” if the viewer worked during that ARTCC's peak. Link to the matching peak, even if the public recap defaults to a different tie.
+- **Worked a different shift** — “At your busiest moment, you and 11 others staffed ZOA together.” Link to the ARTCC recap without implying the viewer was present at its annual peak.
+- **Only worked solo** — Celebrate their most active day or a return to a familiar position. Skip the staffing comparison.
 - **Very little activity** — For one day, combine the first position, time and a thank-you into a short recap. Omit repetitive superlatives. Even a single short shift gets a card.
 - **No recorded controlling time** — Explain the UTC window and observer exclusion, offer the ARTCC picker and a way to report missing data. Distinguish this from a failed request or an unpublished year.
 
 ### Presentation and sharing
 
-Use a dark radar scope, thin range rings and bright data tags. Reveal each figure like a strip sliding into place. For the peak, use a real step chart of staffing counts with a marked instant and a plain-language caption. Avoid simulated aircraft tracks that could be mistaken for traffic data.
+On desktop, scroll through the full story. A sticky section menu tracks progress and supports direct jumps. The image preview follows the active section. Below 900 pixels, use one section at a time with visible Back and Next buttons and horizontal swipes. Keep keyboard navigation, reduced motion and the text recap available in both layouts.
 
-Keep the story self-paced. Support tap, visible Back and Next buttons, keyboard navigation, a progress indicator, reduced motion and a readable full summary. Design for a phone first. Keep labels and numbers legible in a Discord thumbnail.
+The [image renderer](../frontend/src/unwrapped/poster.ts) uses original artwork inspired by the [FAA ERAM display](https://www.faa.gov/air_traffic/technology/eram) and [vNAS ERAM data blocks](https://docs.virtualnas.net/crc/eram/). Its aircraft and map are decorative. The interactive timeline uses actual staffing counts. Calendar shades group active UTC days by duration into five bands for each view. Tied days share a shade. Gray means no activity and dates beyond the report cutoff stay blank.
 
 Each [story chapter](../frontend/src/unwrapped/stories.ts) and explicitly selected comparison has a [share card](../frontend/src/unwrapped/ShareCard.tsx). Its preview uses the same 1080 × 1350 PNG as **Copy image**, **Save PNG** and the native share sheet where supported. Paste directly into chat with Ctrl+V or Cmd+V. A download and selectable text remain available when clipboard access is blocked.
 
@@ -153,7 +153,7 @@ Use one set of eligible intervals to calculate all three stories. Publish a shor
 | Time with at least one Center staffed | Keep only callsign groups ending in `_CTR` (case insensitive), merge overlapping intervals and divide by the same full reporting window. Count simultaneous Centers in different ARTCCs once for vNAS. Center time is included in overall staffed time. |
 | Callsign groups | Join via `callsign_session_id` and use `prefix_suffix`, so split callsigns roll up together. Personal rankings use the controller's duration. ARTCC rankings use the union of intervals for each group within that ARTCC. Use full eligible data, independent of Iron Mic's leaderboard limit and contest exclusions. |
 | First position | Use the earliest eligible interval. Show the recorded group or a verified position label. For a carry-in from December, say “You were already on position when 2026 began.” |
-| Biggest crew | Count simultaneous distinct CIDs within one ARTCC, including the viewer. Use half-open intervals so a relief at exactly the same timestamp never adds an extra controller. Label this as a staffing peak. |
+| Peak staffing | Count simultaneous distinct CIDs within one ARTCC, including the viewer. Use half-open intervals so a relief at exactly the same timestamp never adds an extra controller. Label this as a staffing peak. |
 
 Suppose A works 20:00–22:00Z and B works 21:00–23:00Z in the same ARTCC. That's 4 controller-hours, 3 staffed hours, and a peak of 2 from 21:00–22:00Z. If C relieves A at 22:00Z, the peak remains 2.
 
@@ -191,7 +191,7 @@ Leave out authentication sessions, secrets, queued messages and the compressed p
 - **Collection gaps.** Compare consecutive `datafeed_messages.enqueued_at` timestamps from the backup to check how regularly the [fetcher](../backend/datafeed_fetcher/src/main.rs) queued the feed. Report the longest gaps and inspect sessions spanning them. The [processor](../backend/datafeed_processor/src/main.rs) writes an activity snapshot only when the feed timestamp changes. A quiet stretch in `session_activity_stats` alone cannot establish a collector outage. Track snapshot coverage separately and keep the raw message history out of the reporting database.
 - **Historical ARTCCs.** The [feed](../backend/shared/src/vnas/datafeed.rs) carries `artcc_id`, but [controller sessions](../backend/shared/migrations/20250325162010_initial_create.sql) don't store it. The [updater](../backend/artcc_updater/src/main.rs) maintains a [facility directory](../backend/shared/migrations/20250327090000_create_facilities.sql), without a dated assignment history. Measure unmapped hours by month and position. Compare a sample of mapped positions across months against retained compressed feed payloads, prioritizing peaks, retired positions and high-hour IDs. Resolve exceptions with dated overrides from the feed. Freeze the verified mapping with the report.
 - **Session meaning.** A reconnect or primary position change can create a new row. The [update query](../backend/datafeed_processor/src/database/queries.rs) can overwrite observer status and the connected callsign. Check examples against the feed before attributing time. Avoid claims about login counts, uninterrupted shifts or exact callsign changes.
-- **Reconciliation.** Compare person-hours across all ARTCCs plus unresolved time to all eligible personal time. Verify staffed hours never exceed controller-hours or the reporting window, and every personal crew size is at most the corresponding ARTCC peak. Check the share of controllers who would get each highlight variant.
+- **Reconciliation.** Compare person-hours across all ARTCCs plus unresolved time to all eligible personal time. Verify staffed hours never exceed controller-hours or the reporting window, and each personal staffing peak is at most the corresponding ARTCC peak. Check the share of controllers who would get each highlight variant.
 - **Network and peer checks.** Verify that ARTCC counts plus unattributed controllers at the featured instant equal the network peak. Reconcile network headcount to all distinct CIDs with positive eligible time. Separately reconcile each controller comparison group to CIDs with at least 3,600 eligible seconds in that scope. Publish group sizes and exclusions in “How we counted.”
 
 ## Delivery plan

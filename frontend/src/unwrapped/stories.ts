@@ -21,7 +21,7 @@ export type Chart =
   | { kind: "calendar"; days: Record<string, number>; highlight: string }
   | { kind: "bars"; values: (number | null)[]; hourly: boolean }
   | { kind: "rows"; items: Metric[] }
-  | { kind: "areas"; areas: Contribution[]; unknown: number; unknownPeak: number };
+  | { kind: "areas"; areas: Contribution[]; unknown: number; total: number };
 
 export type Chapter = {
   label: string;
@@ -58,7 +58,7 @@ function rankings(scope: string, stats: Personal | Aggregate): Group {
           staffedSeconds: ["Time staffed", stats.staffedSeconds],
           centerStaffedSeconds: ["Center time", stats.centerStaffedSeconds],
           totalSeconds: ["Controller time", activity.totalSeconds],
-          peakControllers: ["Peak crew", stats.peak.count],
+          peakControllers: ["Peak staffing", stats.peak.count],
         }
       : {
           totalSeconds: ["Time on position", activity.totalSeconds],
@@ -117,7 +117,12 @@ function rhythm(summary: Summary, activity: Activity): Chapter {
   };
 }
 
-function calendar(summary: Summary, activity: Activity, personal: boolean, crew?: number): Chapter {
+function calendar(
+  summary: Summary,
+  activity: Activity,
+  personal: boolean,
+  controllers?: number,
+): Chapter {
   const date = activity.busiestDay;
   const time = duration(activity.dailySeconds[date]);
   return {
@@ -125,7 +130,7 @@ function calendar(summary: Summary, activity: Activity, personal: boolean, crew?
     title: personal ? `${count(activity.activeDays)} active days` : day(date),
     caption: personal
       ? `Your busiest UTC day was ${day(date)}, with ${time} on position. Your longest streak lasted ${activity.longestActiveDayStreak} ${activity.longestActiveDayStreak === 1 ? "day" : "days"}.`
-      : `${count(crew!)} controllers logged ${time} together on the busiest UTC day of the year.`,
+      : `${count(controllers!)} controllers logged ${time} together on the busiest UTC day of the year.`,
     chart: { kind: "calendar", days: activity.dailySeconds, highlight: date },
     image: personal
       ? image(
@@ -139,7 +144,7 @@ function calendar(summary: Summary, activity: Activity, personal: boolean, crew?
           summary,
           ["Busiest UTC day", day(date)],
           ["Controller time", time],
-          ["Controllers", count(crew!)],
+          ["Controllers", count(controllers!)],
           ["Active days", count(activity.activeDays)],
         ),
   };
@@ -152,13 +157,10 @@ export function publicStory(data: PublicReport): Story | null {
   const { activity: a, peak } = s;
   const chapters: Chapter[] = [];
   const scope = id ?? "vNAS";
-  const activeAreas = data.artccs?.every((area) => area.controllersAtNetworkPeak != null)
-    ? data.artccs.filter((area) => area.controllersAtNetworkPeak! > 0).length
-    : undefined;
   const root = `/unwrapped/${report.year}`;
   const groups = id ? [rankings("vNAS", s)] : [];
   const totals = (): Chapter => ({
-    label: "Staffing",
+    label: "Coverage",
     title: `${count(s.controllerCount)} controllers`,
     caption: id
       ? `${data.name ?? id} logged ${duration(a.totalSeconds)} of controller time. Counting overlapping shifts once gives ${duration(s.staffedSeconds)} of staffed time.`
@@ -180,20 +182,18 @@ export function publicStory(data: PublicReport): Story | null {
     ),
   });
   const peakCard = (): Chapter => ({
-    label: "Peak crew",
+    label: "Peak staffing",
     title: `${count(peak.count)} on position`,
     caption: peak.at
-      ? `At ${clock(peak.at)} on ${day(peak.at)}, ${scope} recorded its largest crew of the year.${id ? ` At the vNAS peak, ${s.controllersAtNetworkPeak} were working at ${id}.` : activeAreas ? ` Controllers were working in ${activeAreas} ${activeAreas === 1 ? "ARTCC" : "ARTCCs"}.` : ""}`
+      ? `${scope} reached its highest staffing level of the year at ${clock(peak.at)} on ${day(peak.at)}.`
       : "",
     chart: { kind: "timeline", timeline: s.peakTimeline, peak },
     image: image(
       summary,
-      ["Peak crew", count(peak.count)],
+      ["Peak staffing", count(peak.count)],
       ["Controllers", count(s.controllerCount)],
       summary.headline,
-      id
-        ? ["At vNAS peak", count(s.controllersAtNetworkPeak)]
-        : ["Center coverage", percent(s.centerCoveragePercent)],
+      ["Center coverage", percent(s.centerCoveragePercent)],
     ),
   });
   if (!id && s.peakTimeline) chapters.push(peakCard());
@@ -219,8 +219,8 @@ export function publicStory(data: PublicReport): Story | null {
         image: image(
           summary,
           ["Busiest UTC hour", hour(i)],
-          ["Avg. crew", top.toFixed(1)],
-          ["Peak crew", count(peak.count)],
+          ["Avg. controllers", top.toFixed(1)],
+          ["Peak staffing", count(peak.count)],
           summary.headline,
         ),
       });
@@ -233,20 +233,17 @@ export function publicStory(data: PublicReport): Story | null {
       label: "ARTCCs",
       title: `${areas.length} ARTCCs`,
       caption:
-        "Explore each ARTCC’s share of controller time and how many people it had on position at the vNAS peak.",
+        "Each ARTCC’s share of all controller time this year includes visitors. Select an ARTCC to explore its year.",
       chart: {
         kind: "areas",
         areas,
         unknown: data.unattributedSeconds ?? 0,
-        unknownPeak: data.unattributedAtNetworkPeak ?? 0,
+        total: a.totalSeconds,
       },
-      image: image(
-        summary,
-        ["ARTCCs", count(areas.length)],
-        summary.headline,
-        summary.details[0],
-        summary.details[1],
-      ),
+      image: image(summary, ["ARTCCs", count(areas.length)], summary.headline, summary.details[0], [
+        "Positions",
+        count(a.positionCount),
+      ]),
     });
   }
   chapters.push({
@@ -254,7 +251,7 @@ export function publicStory(data: PublicReport): Story | null {
     title: id ? `A year at ${id}` : "A year across vNAS",
     caption: id
       ? "Controller time adds everyone’s shifts together. Time staffed counts overlapping shifts once."
-      : "Peak crew is the most controllers online at once. Center coverage is the share of time with at least one Center staffed.",
+      : "Peak staffing counts the most controllers on position at the same time. Center coverage is the share of time with at least one Center staffed.",
     image: summary,
     link: { label: "See my year", href: root + "/me" },
   });
@@ -306,8 +303,10 @@ export function personalStory(data: PersonalReport): Story {
       if (a.monthlySeconds) chapters.push(rhythm(summary, a));
       if (crew && crew.count > 1 && crew.timeline) {
         chapters.push({
-          label: "Biggest crew",
-          title: crew.matchedArtccPeak ? "You were there" : `${crew.count} on position`,
+          label: "Peak on my shift",
+          title: crew.matchedArtccPeak
+            ? `You were there for ${crew.artccId}’s peak`
+            : `${crew.count} on position`,
           caption: `At ${clock(crew.at)} on ${day(crew.at)}, you and ${crew.count === 2 ? "one other controller" : count(crew.count - 1) + " others"} staffed ${crew.artccId} together.${crew.matchedArtccPeak ? " That matched its annual peak." : ""} The gold line shows your shift.`,
           chart: {
             kind: "timeline",
@@ -317,7 +316,7 @@ export function personalStory(data: PersonalReport): Story {
           },
           image: image(
             summary,
-            ["Biggest crew", count(crew.count)],
+            ["Peak on my shift", count(crew.count)],
             ["ARTCC", crew.artccId],
             ["Coworkers", count(s.coworkerCount)],
             summary.headline,

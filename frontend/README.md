@@ -33,7 +33,7 @@ The success URL supplies the single trusted browser origin and the default retur
 
 Open `/unwrapped` for the latest publication or `/unwrapped/2026` for a specific year. Switch to an ARTCC such as `/unwrapped/2026/artccs/ZOA` or sign in for `/unwrapped/2026/me`. With a [local preview API](../docs/2026-unwrapped.md) running, use `VITE_UNWRAPPED_PREVIEW_YEAR=2026 pnpm dev` to inspect an unpublished edition. Only development builds read the preview setting.
 
-Use the arrows, progress bar or horizontal swipes to move through the story. Each chapter has a PNG and text version. Open **See all comparisons** to choose a group and preview a comparison image. Personal links are a separate opt-in action for published editions. **Share my Unwrapped** shows the same API-filtered fields as the recipient page. Save the URL when it appears. The owner can change its fields or revoke it later, but a lost URL requires replacement.
+On desktop, scroll through the story or pick a section from the navigation bar. The share image follows the active section. On narrower screens, use Back, Next or horizontal swipes. Arrow keys work in both layouts. Each section has a PNG and text version. Open **See all comparisons** to choose a group and preview a comparison image. Personal links are a separate opt-in action for published editions. **Share my Unwrapped** shows the same API-filtered fields as the recipient page. Save the URL when it appears. The owner can change its fields or revoke it later, but a lost URL requires replacement.
 
 ## Verification
 

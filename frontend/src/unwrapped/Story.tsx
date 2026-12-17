@@ -135,12 +135,58 @@ export function StoryView(props: { story: Story }) {
         .sort((a, b) => (b.comparison.percentile ?? 0) - (a.comparison.percentile ?? 0))[0]
     : story.groups[0]?.rows[0];
   let section!: HTMLElement;
+  const media = window.matchMedia("(min-width: 900px)");
+  const [wide, setWide] = createSignal(media.matches);
+  const scrolling = () => wide() && !extra();
+  const articles: HTMLElement[] = [];
+  let frame = 0;
+
+  function followScroll() {
+    if (!scrolling()) return;
+    // Keep the export in sync with the chapter crossing the reading line.
+    const line = Math.max(180, window.innerHeight * 0.44);
+    let active = 0;
+    for (let i = 1; i < articles.length; i++) {
+      if (articles[i].getBoundingClientRect().top > line) break;
+      active = i;
+    }
+    setIndex(active);
+  }
+  function onScroll() {
+    if (frame || !scrolling()) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      followScroll();
+    });
+  }
   function move(to: number) {
+    const target = Math.min(last, Math.max(0, to));
     setExtra(null);
-    setIndex(Math.min(last, Math.max(0, to)));
-    if (section.getBoundingClientRect().top < 62) section.scrollIntoView({ block: "start" });
+    setIndex(target);
+    requestAnimationFrame(() => {
+      if (!section.isConnected) return;
+      if (scrolling()) {
+        if (target === 0) window.scrollTo({ top: 0 });
+        else articles[target]?.scrollIntoView({ block: "start" });
+      } else if (section.getBoundingClientRect().top < 62) {
+        section.scrollIntoView({ block: "start" });
+      }
+    });
   }
   onSettled(() => {
+    function resize() {
+      if (wide() === media.matches) {
+        onScroll();
+        return;
+      }
+      const inside =
+        section.getBoundingClientRect().top < 65 && section.getBoundingClientRect().bottom > 65;
+      setWide(media.matches);
+      if (inside && !extra()) move(index());
+    }
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", resize);
     const key = (event: KeyboardEvent) => {
       if (
         event.altKey ||
@@ -158,104 +204,187 @@ export function StoryView(props: { story: Story }) {
       }
     };
     window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", resize);
+    };
   });
+  function Narrative(props: { chapter: Chapter }) {
+    const { chapter } = props;
+    return (
+      <div class="uw-copy">
+        <div class="uw-eyebrow">
+          {year} Unwrapped {preview && " · Preview"}
+          <Show when={scrolling()}> · {chapter.label}</Show>
+        </div>
+        <Show when={chapter === chapters[0] || !scrolling()} fallback={<h2>{chapter.title}</h2>}>
+          <h1>{chapter.title}</h1>
+        </Show>
+        <p class="uw-caption">{chapter.caption}</p>
+        <Show when={scrolling() && chapter === chapters[last]}>
+          <Visual
+            chart={{ kind: "rows", items: [chapter.image.headline, ...chapter.image.details] }}
+            year={year}
+            cutoff={story.cutoff}
+          />
+        </Show>
+        <Show keyed when={chapter.chart}>
+          {(chart) => <Visual chart={chart} year={year} cutoff={story.cutoff} />}
+        </Show>
+        <Show
+          when={
+            lead &&
+            (chapter === chapters[last] ||
+              chapter.label === "Coverage" ||
+              chapter.label === "Check-in")
+          }
+        >
+          <Rank item={lead!} personal={personal} />
+        </Show>
+        <div class="uw-links">
+          <Show
+            when={
+              import.meta.env.VITE_PUBLIC_ONLY === "true" && chapter.link?.href.endsWith("/me")
+                ? undefined
+                : chapter.link
+            }
+          >
+            {(link) => <a href={link().href}>{link().label} →</a>}
+          </Show>
+          <Show when={!personal && !preview && (!scrolling() || chapter === chapters[last])}>
+            <CopyLink path={story.path} />
+          </Show>
+          <Show when={scrolling() && chapter === chapters[0] && last > 0}>
+            <button class="uw-down" onClick={() => move(1)}>
+              Scroll to explore ↓
+            </button>
+          </Show>
+          <Show when={scrolling() && chapter === chapters[last] && last > 0}>
+            <button onClick={() => move(0)}>Back to top ↑</button>
+          </Show>
+          <Show
+            when={scrolling() ? chapter === chapters[0] && last > 0 : index() !== last || extra()}
+          >
+            <button onClick={() => move(last)}>Skip to summary</button>
+          </Show>
+        </div>
+      </div>
+    );
+  }
+  function Export(props: { chapter: Chapter }) {
+    const { chapter } = props;
+    return (
+      <ShareCard card={chapter.image} suffix={chapter === chapters[last] ? "" : chapter.label} />
+    );
+  }
   let start: number[] | undefined;
   return (
     <>
       <section ref={section} tabindex={-1} class="uw-story" aria-label={`${year} Unwrapped story`}>
-        <nav aria-label="Story navigation" class="uw-nav">
-          <button
-            class="uw-secondary"
-            disabled={!extra() && index() === 0}
-            onClick={() => move(extra() ? index() : index() - 1)}
-          >
-            ← Back
-          </button>
-          <div class="uw-track">
-            <div aria-live="polite">
-              {extra() ? "Comparison" : `${index() + 1} / ${chapters.length} · ${current().label}`}
-            </div>
-            <div class="uw-steps">
+        <Show
+          when={scrolling()}
+          fallback={
+            <>
+              <nav aria-label="Story navigation" class="uw-nav">
+                <button
+                  class="uw-secondary"
+                  disabled={!extra() && index() === 0}
+                  onClick={() => move(extra() ? index() : index() - 1)}
+                >
+                  ← Back
+                </button>
+                <div class="uw-track">
+                  <div aria-live="polite">
+                    {extra()
+                      ? "Comparison"
+                      : `${index() + 1} / ${chapters.length} · ${current().label}`}
+                  </div>
+                  <div class="uw-steps">
+                    <For each={chapters}>
+                      {(chapter, i) => (
+                        <button
+                          aria-label={`Go to ${chapter.label}`}
+                          aria-current={!extra() && index() === i() ? "step" : undefined}
+                          class={index() >= i() ? "seen" : ""}
+                          onClick={() => move(i())}
+                        />
+                      )}
+                    </For>
+                  </div>
+                </div>
+                <button class="uw-next" onClick={() => move(index() === last ? 0 : index() + 1)}>
+                  {index() === last ? "Replay" : "Next →"}
+                </button>
+              </nav>
+              <div
+                class="uw-pane"
+                onTouchStart={(e) => {
+                  start =
+                    e.touches.length === 1
+                      ? [e.touches[0].clientX, e.touches[0].clientY]
+                      : undefined;
+                }}
+                onTouchEnd={(e) => {
+                  if (!start) return;
+                  const dx = e.changedTouches[0].clientX - start[0];
+                  const dy = e.changedTouches[0].clientY - start[1];
+                  if (Math.abs(dx) > 65 && Math.abs(dx) > 2 * Math.abs(dy))
+                    move(index() + (dx < 0 ? 1 : -1));
+                  start = undefined;
+                }}
+              >
+                <Show keyed when={current()}>
+                  {(chapter) => (
+                    <div class="uw-reveal">
+                      <Narrative chapter={chapter} />
+                      <Export chapter={chapter} />
+                    </div>
+                  )}
+                </Show>
+              </div>
+            </>
+          }
+        >
+          <Show when={last > 0}>
+            <nav class="uw-jumps" aria-label="Story navigation">
               <For each={chapters}>
                 {(chapter, i) => (
                   <button
                     aria-label={`Go to ${chapter.label}`}
-                    aria-current={!extra() && index() === i() ? "step" : undefined}
-                    class={index() >= i() ? "seen" : ""}
+                    aria-current={index() === i() ? "step" : undefined}
                     onClick={() => move(i())}
-                  />
+                  >
+                    <span>{String(i() + 1).padStart(2, "0")}</span> {chapter.label}
+                  </button>
+                )}
+              </For>
+            </nav>
+          </Show>
+          <div class="uw-flow">
+            <div class="uw-reading">
+              <For each={chapters}>
+                {(chapter, i) => (
+                  <article
+                    ref={(el) => {
+                      articles[i()] = el;
+                    }}
+                    class="uw-chapter"
+                    data-active={index() === i() ? "true" : undefined}
+                  >
+                    <Narrative chapter={chapter} />
+                  </article>
                 )}
               </For>
             </div>
+            <aside class="uw-sticky" aria-label="Share the current section">
+              <Show keyed when={current()}>
+                {(chapter) => <Export chapter={chapter} />}
+              </Show>
+            </aside>
           </div>
-          <button class="uw-next" onClick={() => move(index() === last ? 0 : index() + 1)}>
-            {index() === last ? "Replay ↻" : "Next →"}
-          </button>
-        </nav>
-        <div
-          class="uw-pane"
-          onTouchStart={(e) => {
-            start =
-              e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : undefined;
-          }}
-          onTouchEnd={(e) => {
-            if (!start) return;
-            const dx = e.changedTouches[0].clientX - start[0];
-            const dy = e.changedTouches[0].clientY - start[1];
-            if (Math.abs(dx) > 65 && Math.abs(dx) > 2 * Math.abs(dy))
-              move(index() + (dx < 0 ? 1 : -1));
-            start = undefined;
-          }}
-        >
-          <Show keyed when={current()}>
-            {(chapter) => (
-              <div class="uw-reveal">
-                <ShareCard
-                  card={chapter.image}
-                  suffix={chapter === chapters[last] ? "" : chapter.label}
-                >
-                  <div class="uw-eyebrow">
-                    {year} Unwrapped {preview && " · Preview"}
-                  </div>
-                  <h1>{chapter.title}</h1>
-                  <p class="uw-caption">{chapter.caption}</p>
-                  <Show keyed when={chapter.chart}>
-                    {(chart) => <Visual chart={chart} year={year} />}
-                  </Show>
-                  <Show
-                    when={
-                      lead &&
-                      (chapter === chapters[last] ||
-                        chapter.label === "Staffing" ||
-                        chapter.label === "Check-in")
-                    }
-                  >
-                    <Rank item={lead!} personal={personal} />
-                  </Show>
-                  <div class="uw-links">
-                    <Show
-                      when={
-                        import.meta.env.VITE_PUBLIC_ONLY === "true" &&
-                        chapter.link?.href.endsWith("/me")
-                          ? undefined
-                          : chapter.link
-                      }
-                    >
-                      {(link) => <a href={link().href}>{link().label} ↗</a>}
-                    </Show>
-                    <Show when={!personal && !preview}>
-                      <CopyLink path={story.path} />
-                    </Show>
-                    <Show when={index() !== last || extra()}>
-                      <button onClick={() => move(last)}>Skip to summary</button>
-                    </Show>
-                  </div>
-                </ShareCard>
-              </div>
-            )}
-          </Show>
-        </div>
+        </Show>
       </section>
       <Show when={personal && !preview}>
         <LinkManager year={year} />

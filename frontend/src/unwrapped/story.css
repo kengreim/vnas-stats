@@ -108,10 +108,8 @@
 .uw-pane {
   padding: 28px 6px;
 }
-.uw-split > * {
-  min-width: 0;
-}
 .uw-story h1,
+.uw-story h2,
 .uw-projection h2 {
   font-size: clamp(32px, 4vw, 52px);
   font-weight: 800;
@@ -185,13 +183,50 @@
   width: 100%;
   margin: 12px 0 2px;
 }
+.uw-key,
+.uw-key span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.uw-key {
+  justify-content: space-between;
+  margin: 16px 0;
+  font: 500 11px var(--mono);
+  color: #365459;
+}
+.uw-key i {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+}
 .uw-days {
   display: grid;
+  grid-template-rows: repeat(7, 1fr);
   gap: 1.5px;
   margin: 20px 0 10px;
 }
+.uw-days small {
+  font: 500 10px var(--mono);
+  align-self: center;
+  color: #436269;
+  line-height: 1;
+}
+.uw-months {
+  position: relative;
+  margin-left: 23px;
+  height: 14px;
+  font: 500 11px var(--mono);
+  color: #436269;
+}
+.uw-months span {
+  position: absolute;
+}
 .uw-days span {
-  aspect-ratio: 1;
+  min-height: 8px;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
   border-radius: 1px;
 }
 .uw-date {
@@ -237,6 +272,23 @@
 .uw-areas {
   max-height: 232px;
   overflow: auto;
+}
+.uw-share {
+  position: relative;
+  width: 27%;
+  font-weight: 700;
+  color: var(--ink);
+  isolation: isolate;
+}
+.uw-share span {
+  position: absolute;
+  inset: 17% auto 17% 0;
+  background: #abe6d8;
+  border-radius: 3px;
+  z-index: -1;
+}
+.uw-area-name {
+  display: none;
 }
 .uw-areas table {
   width: 100%;
@@ -375,6 +427,137 @@
   color: #aa3030;
   margin-left: 10px;
 }
+
+.uw-poster {
+  max-width: 320px;
+}
+.uw-actions {
+  margin-top: 18px;
+}
+.uw-reveal .uw-export {
+  margin: 24px auto 0;
+  max-width: 410px;
+}
+.uw-links:empty {
+  margin: 0;
+}
+.uw-reveal .uw-copy {
+  max-width: 600px;
+  margin: auto;
+}
+.uw-jumps {
+  display: flex;
+  position: sticky;
+  top: 65px;
+  z-index: 10;
+  background: white;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.uw-jumps button {
+  flex: 1;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 700;
+  color: #526874;
+  padding: 10px 0;
+  border-bottom: 3px solid #d8e6e5;
+}
+.uw-jumps span {
+  font: 500 11px var(--mono);
+  margin-right: 2px;
+}
+.uw-jumps button[aria-current],
+.uw-jumps button:hover {
+  color: var(--sea);
+  border-bottom-color: #148568;
+}
+.uw-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 38%;
+  gap: 6%;
+  align-items: start;
+}
+.uw-reading {
+  min-width: 0;
+}
+.uw-chapter {
+  padding: clamp(42px, 7vh, 86px) 0;
+  border-bottom: 1px solid var(--rule);
+  scroll-margin-top: 126px;
+  min-height: clamp(425px, 60vh, 700px);
+}
+.uw-chapter:last-child {
+  border: 0;
+  min-height: max(525px, 76vh);
+}
+.uw-chapter:only-child {
+  min-height: 0;
+}
+.uw-chapter[data-active] .uw-eyebrow::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 9px;
+  background: #099673;
+}
+.uw-sticky {
+  position: sticky;
+  top: 144px;
+  margin: 30px 0;
+  min-width: 0;
+}
+.uw-sticky .uw-poster {
+  max-width: clamp(190px, calc((100dvh - 335px) * 0.8), 380px);
+}
+.uw-sticky .uw-actions > p {
+  font-size: 13px;
+}
+.uw-links .uw-down {
+  font-size: 15px;
+  border-radius: 22px;
+  background: #e4f6ef;
+  text-decoration: none;
+  padding: 10px 15px;
+}
+.uw-reading .uw-areas {
+  max-height: none;
+  overflow: visible;
+}
+.uw-reading .uw-areas th {
+  top: 122px;
+  z-index: 1;
+}
+.uw-reading .uw-area-name {
+  display: inline;
+  font-weight: 500;
+}
+.uw-reading .uw-days span {
+  min-height: 14px;
+}
+@media (min-width: 900px) {
+  .uw-reveal {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 38%;
+    gap: 6%;
+    align-items: center;
+  }
+  .uw-reveal .uw-export {
+    width: 100%;
+  }
+}
+@media (max-width: 1020px) {
+  .uw-jumps {
+    gap: 7px;
+  }
+  .uw-jumps span {
+    display: none;
+  }
+}
 @media (max-width: 767px) {
   .uw-nav {
     gap: 9px;
@@ -394,10 +577,8 @@
   .uw-pane {
     padding: 20px 0;
   }
-  .uw-split > div:nth-child(2) {
-    max-width: 300px;
-  }
-  .uw-story h1 {
+
+  .uw-story :is(h1, h2) {
     font-size: 30px;
   }
   .uw-caption {

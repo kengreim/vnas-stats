@@ -13,7 +13,7 @@ function Timeline(props: { chart: ChartOf<"timeline"> }) {
       0,
       Math.min(400, (400 * (Date.parse(t) - start)) / Math.max(1, Date.parse(end) - start)),
     );
-  // Staffing just outside a personal shift may exceed the crew during that shift.
+  // Staffing just outside a personal shift may exceed the count during that shift.
   const max = points.reduce((highest, p) => Math.max(highest, p.count), Math.max(1, peak.count));
   const y = (n: number) => 110 - (96 * n) / max;
   const path =
@@ -85,7 +85,7 @@ function Bars(props: { chart: ChartOf<"bars"> }) {
   return (
     <figure class="uw-chart">
       <figcaption>
-        {hourly ? "Average crew" : "Time on position"}
+        {hourly ? "Avg. controllers" : "Time on position"}
         <strong>
           {label(selected())} · {value(selected())}
         </strong>
@@ -116,17 +116,35 @@ function Bars(props: { chart: ChartOf<"bars"> }) {
   );
 }
 
-function Calendar(props: { chart: ChartOf<"calendar">; year: number }) {
+function Calendar(props: { chart: ChartOf<"calendar">; year: number; cutoff: string }) {
   const { days, highlight } = props.chart;
   const year = props.year;
   const first = Date.UTC(year, 0, 1);
   const offset = (new Date(first).getUTCDay() + 6) % 7;
-  const dates = Array.from({ length: (Date.UTC(year + 1, 0, 1) - first) / 86400000 }, (_, i) =>
+  const daysInYear = (Date.UTC(year + 1, 0, 1) - first) / 86400000;
+  const observed = Math.min(daysInYear, Math.ceil((Date.parse(props.cutoff) - first) / 86400000));
+  const dates = Array.from({ length: observed }, (_, i) =>
     new Date(first + 86400000 * i).toISOString().slice(0, 10),
   );
-  const max = Math.max(...Object.values(days), 1);
+  // Rank active days by duration, keeping ties together and zero days separate.
+  const palette = ["#c7edf3", "#79cbd1", "#279ca7", "#12628a", "#22275d"];
+  const active = Object.values(days)
+    .filter((n) => n > 0)
+    .sort((a, b) => a - b);
+  const levels = new Map<number, number>();
+  for (const [i, n] of active.entries()) {
+    if (!levels.has(n)) levels.set(n, Math.floor((i * palette.length) / active.length));
+  }
+  const bins = [...new Set(levels.values())];
+  const ranges = bins.map((level) => {
+    const values = active.filter((n) => levels.get(n) === level);
+    return {
+      color: palette[level],
+      label: duration(values[0]) + " – " + duration(values[values.length - 1]),
+    };
+  });
   const [selected, select] = createSignal(highlight);
-  const columns = Math.ceil((dates.length + offset) / 7);
+  const columns = Math.ceil((daysInYear + offset) / 7);
   return (
     <figure class="uw-chart">
       <figcaption>
@@ -137,20 +155,23 @@ function Calendar(props: { chart: ChartOf<"calendar">; year: number }) {
       </figcaption>
       <div
         class="uw-days"
-        style={{ "grid-template-columns": `repeat(${columns},1fr)` }}
+        style={{ "grid-template-columns": `22px repeat(${columns},1fr)` }}
         role="img"
-        aria-label={`${Object.keys(days).length} active days. Busiest on ${day(highlight)}.`}
+        aria-label={`${active.length} active days. Busiest on ${day(highlight)}. Darker days have more controller time relative to other active days.`}
       >
+        <For each={["Mon", "", "Wed", "", "Fri", "", "Sun"]}>
+          {(label, i) => (
+            <small style={{ "grid-row": String(i() + 1), "grid-column": "1" }}>{label}</small>
+          )}
+        </For>
         <For each={dates}>
           {(date, i) => (
             <span
               style={{
                 "grid-row": String(1 + ((i() + offset) % 7)),
-                "grid-column": String(1 + Math.floor((i() + offset) / 7)),
-                background: days[date]
-                  ? `rgba(0,115,87,${0.24 + 0.76 * Math.sqrt(days[date] / max)})`
-                  : "#e2ebed",
-                outline: date === selected() ? "2px solid #bc760a" : "none",
+                "grid-column": String(2 + Math.floor((i() + offset) / 7)),
+                background: palette[levels.get(days[date]) ?? -1] ?? "#e6ecee",
+                outline: date === selected() ? "2px solid #dd7800" : "none",
               }}
               onPointerEnter={() => select(date)}
               onClick={() => select(date)}
@@ -158,12 +179,39 @@ function Calendar(props: { chart: ChartOf<"calendar">; year: number }) {
           )}
         </For>
       </div>
-      <div class="uw-labels">
-        <span>Jan</span>
-        <span>Apr</span>
-        <span>Jul</span>
-        <span>Oct</span>
-        <span>Dec</span>
+      <div class="uw-months">
+        <For each={[0, 3, 6, 9, 11]}>
+          {(m) => (
+            <span
+              style={{
+                left:
+                  (100 * Math.floor(((Date.UTC(year, m, 1) - first) / 86400000 + offset) / 7)) /
+                    columns +
+                  "%",
+              }}
+            >
+              {month(m).slice(0, 3)}
+            </span>
+          )}
+        </For>
+      </div>
+      <div
+        class="uw-key"
+        title="Active days are grouped by time on position. Darker shades indicate more hours."
+      >
+        <span>
+          <i style={{ background: "#e6ecee" }} />
+          No activity
+        </span>
+        <span>
+          Less{" "}
+          <For each={ranges}>
+            {(bin) => (
+              <i style={{ background: bin.color }} title={bin.label} aria-label={bin.label} />
+            )}
+          </For>{" "}
+          More
+        </span>
       </div>
       <label class="uw-date">
         Inspect a day{" "}
@@ -182,15 +230,31 @@ function Calendar(props: { chart: ChartOf<"calendar">; year: number }) {
 }
 
 function Areas(props: { chart: ChartOf<"areas">; year: number }) {
+  const { areas, unknown, total } = props.chart;
+  const unassigned = total > 0 ? (unknown / total) * 100 : null;
+  const scale = Math.max(...areas.map((a) => a.hoursPercent ?? 0), unassigned ?? 0, 0.01);
+  function share(percent: number | null) {
+    return (
+      <td class="uw-share">
+        {percent == null ? (
+          "—"
+        ) : (
+          <>
+            <span style={{ width: (100 * percent) / scale + "%" }} />
+            {percent.toFixed(2)}%
+          </>
+        )}
+      </td>
+    );
+  }
   return (
     <div class="uw-areas" role="region" aria-label="ARTCC contributions" tabindex={0}>
       <table>
         <thead>
           <tr>
             <th>ARTCC</th>
-            <th>Time</th>
-            <th>Share</th>
-            <th>At peak</th>
+            <th>Controller time</th>
+            <th>vNAS share</th>
           </tr>
         </thead>
         <tbody>
@@ -202,21 +266,19 @@ function Areas(props: { chart: ChartOf<"areas">; year: number }) {
                     href={`/unwrapped/${props.year}/artccs/${encodeURIComponent(a.id)}`}
                     title={a.name}
                   >
-                    {a.id} ↗
+                    {a.id} <span class="uw-area-name">{a.name.replace(/ ARTCC$/, "")}</span> →
                   </a>
                 </td>
                 <td>{a.totalSeconds == null ? "—" : duration(a.totalSeconds)}</td>
-                <td>{a.hoursPercent == null ? "—" : a.hoursPercent.toFixed(2) + "%"}</td>
-                <td>{a.controllersAtNetworkPeak ?? "—"}</td>
+                {share(a.hoursPercent)}
               </tr>
             )}
           </For>
-          <Show when={props.chart.unknown > 0 || props.chart.unknownPeak > 0}>
+          <Show when={unknown > 0}>
             <tr>
               <td>Unassigned</td>
               <td>{duration(props.chart.unknown)}</td>
-              <td>—</td>
-              <td>{props.chart.unknownPeak}</td>
+              {share(unassigned)}
             </tr>
           </Show>
         </tbody>
@@ -225,11 +287,11 @@ function Areas(props: { chart: ChartOf<"areas">; year: number }) {
   );
 }
 
-export function Visual(props: { chart: Chart; year: number }) {
+export function Visual(props: { chart: Chart; year: number; cutoff: string }) {
   const c = props.chart;
   switch (c.kind) {
     case "calendar":
-      return <Calendar chart={c} year={props.year} />;
+      return <Calendar chart={c} year={props.year} cutoff={props.cutoff} />;
     case "timeline":
       return <Timeline chart={c} />;
     case "areas":

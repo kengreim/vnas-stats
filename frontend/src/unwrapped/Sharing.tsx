@@ -15,7 +15,7 @@ const labels = {
   coworkerCount: "Coworkers",
   artccPeaksWitnessed: "ARTCC peaks witnessed",
   presentAtNetworkPeak: "On at the vNAS peak",
-  biggestCrew: "Biggest crew and ARTCC",
+  biggestCrew: "Peak staffing during my shift and ARTCC",
   timePercentile: "Time percentile",
   activeDaysPercentile: "Active days percentile",
   positionCountPercentile: "Positions percentile",

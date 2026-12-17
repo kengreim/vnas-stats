@@ -1,10 +1,10 @@
-import { createSignal, createEffect, Show, type ParentProps } from "solid-js";
+import { createSignal, createEffect, Show } from "solid-js";
 import { makePoster } from "./poster";
 import { summaryText, type Summary } from "./summary";
 
 type Image = { file: File; url: string };
 
-export function ShareCard(props: ParentProps<{ card: Summary; suffix?: string }>) {
+export function ShareCard(props: { card: Summary; suffix?: string }) {
   const [image, setImage] = createSignal<Image | null>(null);
   const [message, setMessage] = createSignal("");
   const [failed, setFailed] = createSignal(false);
@@ -60,9 +60,8 @@ export function ShareCard(props: ParentProps<{ card: Summary; suffix?: string }>
   const button =
     "inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 font-semibold text-slate-800 hover:bg-slate-100";
   return (
-    <div class="uw-split grid items-center gap-x-12 gap-y-4 md:grid-cols-2 md:gap-y-5">
-      <div class="md:col-start-1">{props.children}</div>
-      <div class="mx-auto aspect-[4/5] w-full max-w-[420px] overflow-hidden rounded-2xl bg-[#082a30] shadow-xl md:col-start-2 md:row-span-2 md:row-start-1">
+    <div class="uw-export">
+      <div class="uw-poster mx-auto aspect-[4/5] w-full overflow-hidden rounded-2xl bg-[#101820] shadow-xl">
         <Show
           when={image()}
           fallback={
@@ -77,7 +76,7 @@ export function ShareCard(props: ParentProps<{ card: Summary; suffix?: string }>
           {(ready) => <img src={ready().url} alt={description()} width="1080" height="1350" />}
         </Show>
       </div>
-      <div class="self-start md:col-start-1">
+      <div class="uw-actions">
         <Show when={image()}>
           {(ready) => (
             <>
