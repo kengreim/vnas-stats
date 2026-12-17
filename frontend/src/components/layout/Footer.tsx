@@ -1,6 +1,5 @@
 import { GithubIcon } from "~/components/icons/GithubIcon.tsx";
 import { DiscordIcon } from "~/components/icons/DiscordIcon.tsx";
-import { Link } from "@tanstack/solid-router";
 
 export const Footer = () => {
   const year = new Date().getUTCFullYear();
@@ -11,9 +10,9 @@ export const Footer = () => {
         <div>
           <span>vNAS Stats © {year}</span>
           <span class="no- mx-2 font-extrabold select-none">&middot;</span>
-          <Link to="/privacy" class="transition-colors hover:text-primary">
+          <a href="/privacy" class="transition-colors hover:text-primary">
             Privacy Policy
-          </Link>
+          </a>
         </div>
         <div class="flex items-center gap-3">
           <a

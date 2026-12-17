@@ -237,7 +237,7 @@ Run `cargo test --locked -p data_api -- unwrapped --include-ignored` with the de
 
 [Sharing](../backend/data_api/src/v1/unwrapped/handlers/sharing.rs) is disabled by default. Apply the [share-link migration](../backend/shared/migrations/20261216010000_create_unwrapped_share_links.sql) through the normal migration process. Before enabling sharing for users, review the current [privacy notice](../frontend/src/components/Privacy.tsx), implement the frontend share page, and exclude token paths from server, proxy and analytics logs. The current notice describes public statistics as anonymous aggregates.
 
-Set `VNAS_UNWRAPPED_SHARE_ORIGIN` to the exact frontend origin, such as `https://stats.example.org` or `http://localhost:3000`. HTTPS is required except on loopback. This origin determines the share URL and must match the browser's `Origin` header on all management writes. Use a same-origin API proxy for cookie requests. No share route accepts a preview report. Share reads return the selected fields from the current publication. All management and share responses request no storage, no indexing and no referrer.
+Set `VNAS_UNWRAPPED_SHARE_ORIGIN` to the exact frontend origin, such as `https://stats.example.org` or `http://localhost:3000`. HTTPS is required except on loopback. This origin determines the share URL and must match the browser's `Origin` header on all management writes. Use the same origin as the configured frontend login success URL. No share route accepts a preview report. Share reads return the selected fields from the current publication. All management and share responses request no storage, no indexing and no referrer.
 
 Use these authenticated operations under `/v1/unwrapped/{year}`. The CID comes only from the session. Each lookup is scoped to that CID and year.
 
@@ -264,7 +264,7 @@ For each eligible comparison return the metric, scope, optional ARTCC ID, group 
 
 Return typed values in seconds and UTC timestamps, plus report year, cutoff and version. Distinguish an unpublished year, unknown ARTCC, unauthorized request and a signed-in user with no eligible time. Cache public aggregate data by version. Use `private, no-store` for personal reviews, share management and token-based responses. Clear personal query state on logout.
 
-The [API](../backend/data_api/src/main.rs) currently allows wildcard origins and the [Iron Mic fetch](../frontend/src/queries/iron-mic.ts) is public. For sign-in, use a same-origin proxy or explicitly allow the frontend origin with credentials and send cookies on private requests. Verify HTTPS cookie settings, login return path and logout. Keep vNAS and ARTCC responses aggregate-only. Suppress small-group breakdowns that would reveal an individual's activity.
+The [API](../backend/data_api/src/main.rs) accepts credentialed browser calls from the configured frontend origin. The website and API can run on separate HTTPS subdomains of the same site. Follow the [sign-in configuration](../frontend/README.md#sign-in-configuration) and verify the deployed VATSIM callback. Use the [auth provider](../frontend/src/auth/AuthProvider.tsx) for the owner view and share management. Public rankings, vNAS and ARTCC requests omit cookies. Keep vNAS and ARTCC responses aggregate-only. Suppress small-group breakdowns that would reveal an individual's activity.
 
 ### Release tests and scope
 

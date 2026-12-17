@@ -1,5 +1,4 @@
-import { createEffect, createSignal, For, Show, onCleanup } from "solid-js";
-import { createStore, reconcile } from "solid-js/store";
+import { createMemo, createSignal, For, Show, onSettled } from "solid-js";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 
@@ -35,7 +34,6 @@ const CATEGORY_LABELS: Record<CategoryKey, string> = {
 };
 
 type LeaderboardItem = {
-  id: string;
   prefix: string;
   suffix: string;
   duration: number;
@@ -43,74 +41,46 @@ type LeaderboardItem = {
   isActive: boolean | null;
 };
 
-export default function App() {
-  const REFETCH_INTERVAL = 60_000;
+const REFRESH_MS = 60_000;
 
-  const monthStart = dayjs.utc().startOf("month");
-  const [start, setStart] = createSignal(monthStart.toISOString());
-  const [end, setEnd] = createSignal(monthStart.add(1, "month").toISOString());
-
-  const [nextRefreshAt, setNextRefreshAt] = createSignal<number | null>(null);
-  const [countdown, setCountdown] = createSignal<number | null>(null);
-  const [store, setStore] = createStore<Record<CategoryKey, LeaderboardItem[]>>({
-    ground: [],
-    tower: [],
-    tracon: [],
-    center: [],
+export default function App(props: { month?: string }) {
+  const [now, setNow] = createSignal(Date.now());
+  const monthStart = createMemo(() =>
+    dayjs
+      .utc(props.month ?? now())
+      .startOf("month")
+      .toISOString(),
+  );
+  const end = () => dayjs.utc(monthStart()).add(1, "month").toISOString();
+  const live = !("month" in props);
+  const query = useIronMicStatsQuery(monthStart, end, {
+    refetchInterval: live ? REFRESH_MS : false,
   });
 
-  const query = useIronMicStatsQuery(start, end, { refetchInterval: REFETCH_INTERVAL });
-
-  createEffect(() => {
-    if (query.dataUpdatedAt) {
-      setNextRefreshAt(query.dataUpdatedAt + REFETCH_INTERVAL);
-    }
+  onSettled(() => {
+    if (!live) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
   });
 
-  createEffect(() => {
-    const id = setInterval(() => {
-      const monthStart = dayjs.utc().startOf("month");
-      const new_start = monthStart.toISOString();
-      if (new_start != start()) {
-        setStart(new_start);
-        setEnd(monthStart.add(1, "month").toISOString());
-      }
-    }, 60_000);
-
-    onCleanup(() => clearInterval(id));
-  });
-
-  createEffect(() => {
-    const target = nextRefreshAt();
-    if (!target) {
-      setCountdown(null);
-      return;
-    }
-    const update = () => {
-      const diff = target - Date.now();
-      setCountdown(Math.max(0, Math.ceil(diff / 1000)));
-    };
-    update();
-    const id = setInterval(update, 1000);
-
-    onCleanup(() => clearInterval(id));
-  });
-
-  createEffect(() => {
+  const countdown = () => {
+    const elapsed = Math.max(0, now() - query.dataUpdatedAt);
+    return Math.max(0, Math.ceil((REFRESH_MS - elapsed) / 1000));
+  };
+  const leaderboard = createMemo(() => {
     const data = query.data;
-    if (!data) return;
-    const elapsed = Math.max(data.actualElapsedDurationSeconds, 1);
     const next: Record<CategoryKey, LeaderboardItem[]> = {
       ground: [],
       tower: [],
       tracon: [],
       center: [],
     };
+    if (!data) return next;
+    const elapsed = Math.max(data.actualElapsedDurationSeconds, 1);
     for (const cs of data.callsigns) {
       const suffix = cs.suffix.toUpperCase();
       const uptimePercent = (cs.durationSeconds / elapsed) * 100;
       const item: LeaderboardItem = {
-        id: `${cs.prefix}_${cs.suffix}`,
         prefix: cs.prefix,
         suffix,
         duration: cs.durationSeconds,
@@ -126,13 +96,13 @@ export default function App() {
     (Object.keys(next) as CategoryKey[]).forEach((key) => {
       next[key].sort((a, b) => b.duration - a.duration);
       next[key] = next[key].slice(0, 25);
-      setStore(key, reconcile(next[key], { key: "id", merge: true }));
     });
+    return next;
   });
 
   return (
     <Layout>
-      <main class="flex-1 overflow-y-auto px-6 py-6">
+      <div class="flex-1 overflow-y-auto px-6 py-6">
         <Show when={query.data}>
           {(data) => (
             <div class="mb-4">
@@ -141,7 +111,7 @@ export default function App() {
               </h1>
               <p class="text-sm text-muted-foreground">
                 {formatDateUtc(data().start)} → {formatDateUtc(data().end)}
-                {countdown() != null && (
+                {!props.month && (
                   <>
                     {" "}
                     · Refreshing in{" "}
@@ -153,7 +123,6 @@ export default function App() {
           )}
         </Show>
         <div class="flex flex-col gap-6">
-          {/*<ActivityChart start={start()} end={end()} />*/}
           <Show when={query.error}>
             {(err) => <p class="text-destructive">Error: {(err() as Error).message}</p>}
           </Show>
@@ -175,7 +144,7 @@ export default function App() {
                         </TableRow>
                       </TableHeader>
                       <TableBody class="text-xs 2xl:text-sm">
-                        <For each={store[key]}>
+                        <For each={leaderboard()[key]}>
                           {(item, index) => (
                             <TableRow>
                               <TableCell class="py-1">{index() + 1}</TableCell>
@@ -183,8 +152,8 @@ export default function App() {
                                 <div
                                   class={cn("w-fit rounded-md px-2 py-1", {
                                     "bg-emerald-700 font-bold text-primary-foreground":
-                                      item.isActive,
-                                    "bg-muted text-foreground": !item.isActive,
+                                      !props.month && item.isActive,
+                                    "bg-muted text-foreground": props.month || !item.isActive,
                                   })}
                                 >
                                   {item.prefix}_{item.suffix}
@@ -199,9 +168,9 @@ export default function App() {
                             </TableRow>
                           )}
                         </For>
-                        <Show when={store[key].length === 0}>
+                        <Show when={leaderboard()[key].length === 0}>
                           <TableRow>
-                            <TableCell class="py-4 text-sm text-muted-foreground" colSpan={4}>
+                            <TableCell class="py-4 text-sm text-muted-foreground" colspan={4}>
                               No data for this window.
                             </TableCell>
                           </TableRow>
@@ -214,7 +183,7 @@ export default function App() {
             </For>
           </div>
         </div>
-      </main>
+      </div>
     </Layout>
   );
 }
