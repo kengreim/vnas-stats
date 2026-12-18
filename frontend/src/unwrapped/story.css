@@ -598,8 +598,9 @@
 }
 .uw-sticky {
   position: sticky;
+  /* Let the sticky inset set the gap even before the first scroll. */
   top: calc(var(--reading-top) + 1.25rem);
-  margin: 1.875rem 0;
+  margin-bottom: 1.875rem;
   min-width: 0;
 }
 .uw-sticky .uw-poster {

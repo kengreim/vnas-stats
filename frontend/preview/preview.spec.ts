@@ -38,6 +38,31 @@ test.afterEach(async ({ page }) => {
   ).toEqual([]);
 });
 
+test("desktop share images stay in place from the first pixel of scrolling", async ({ page }) => {
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 3840, height: 2160 },
+  ]) {
+    await page.setViewportSize(viewport);
+    for (const path of [root, root + "/artccs/ZOA", root + "/sample/active"]) {
+      await page.goto(path);
+      const image = page.locator(".uw-sticky img");
+      await expect(image).toBeVisible();
+      const positions = await image.evaluate(async (el) => {
+        await document.fonts.ready;
+        const tops = [];
+        for (const y of [0, 1, 100, 0]) {
+          window.scrollTo(0, y);
+          await new Promise(requestAnimationFrame);
+          tops.push(el.getBoundingClientRect().top);
+        }
+        return tops;
+      });
+      expect.soft(positions, path + " at " + viewport.width).toEqual(Array(4).fill(positions[0]));
+    }
+  }
+});
+
 test("the release contains aggregate reports only and navigates every ARTCC without an API", async ({
   page,
 }) => {

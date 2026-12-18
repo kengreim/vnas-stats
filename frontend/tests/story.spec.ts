@@ -295,8 +295,10 @@ test("wide desktops scale the story and keep the original PNG and sticky actions
   await expect(poster).toHaveJSProperty("naturalHeight", 1350);
   const save = page.getByRole("link", { name: "Save PNG" });
   await expect(save).toBeInViewport({ ratio: 1 });
+  const initialTop = await poster.evaluate((el) => el.getBoundingClientRect().top);
   await page.getByRole("button", { name: "Go to Calendar" }).click();
   await expect(poster).toHaveAttribute("alt", /Busiest UTC day/);
+  expect(await poster.evaluate((el) => el.getBoundingClientRect().top)).toBe(initialTop);
   await expect(page.getByLabel("Inspect a day")).toBeInViewport();
   await expect(save).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1920, height: 820 });
