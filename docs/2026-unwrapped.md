@@ -1,5 +1,7 @@
 # vNAS Stats · Unwrapped
 
+Use the [production deployment guide](unwrapped-production.md) to deploy the site and API, review a year, publish it and roll back a release.
+
 **Working title for the experience — 2026 on Frequency**
 
 Give every controller a moment they remember, every ARTCC a story its members can tell together and everyone a way to see what the entire vNAS community achieved.

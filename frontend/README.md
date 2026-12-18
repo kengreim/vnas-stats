@@ -55,6 +55,8 @@ Before rollout, check the registered VATSIM callback and the exact deployed orig
 
 ## Deployment
 
+Follow the [Unwrapped production guide](../docs/unwrapped-production.md) for the rollout order, API configuration, report publication and rollback.
+
 `pnpm build` emits `dist/`. The existing [Cloudflare configuration](wrangler.toml) serves it with an SPA fallback. The production build defaults to `https://api.vnas-stats.com`. Set `VITE_API_BASE_URL` at build time to override it.
 
 The optional Docker image builds with Node 26 and serves the same static files with nginx on port 8000. This example targets a local API. Set the frontend success URL to `http://localhost:8000/` for that test.

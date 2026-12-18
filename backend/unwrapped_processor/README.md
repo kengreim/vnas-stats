@@ -1,5 +1,7 @@
 # Unwrapped report generator
 
+For production, follow the [deployment and publication runbook](../../docs/unwrapped-production.md).
+
 Run the batch from `backend/`. It applies pending shared SQLx migrations and saves a **new, unpublished** report in PostgreSQL. No live fetcher, processor, web server or R2 connection is required. Keep the restored development snapshot isolated from the live workers.
 
 ## Run against the development snapshot
