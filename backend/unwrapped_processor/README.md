@@ -51,7 +51,7 @@ Each report has one network row, one row per ARTCC, one row per CID and one per 
 
 Both vNAS and ARTCC rows include two measures of time staffed. `staffingCoveragePercent` uses `staffedSeconds` for any eligible position. `centerCoveragePercent` uses `centerStaffedSeconds` for callsign groups ending in `_CTR` (case insensitive). Each percentage uses the full elapsed time from January 1 UTC to the cutoff, including quiet periods. Simultaneous positions count once, even across ARTCCs in the vNAS result. Center time is a subset of overall staffed time.
 
-Inspect the quality counts before review. A missing mapping retains time in personal and network totals. Overlaps on the same assignment count once. Conflicting simultaneous assignments abort the batch. The report stores the position mapping used for this run. The generator currently uses calculation version 1.2 and payload schema version 3. Version these independently when rules or payloads change.
+Inspect the quality counts before review. A missing mapping retains time in personal and network totals. Overlaps on the same assignment count once. Conflicting simultaneous assignments abort the batch. The report stores the position mapping used for this run. The generator currently uses calculation version 1.6 and payload schema version 3. Version these independently when rules or payloads change.
 
 Generation reads a repeatable snapshot and commits all results together. Repeating a run creates a separate candidate. Only a full year can have a validation timestamp. Publication requires a matching year, ID and validation timestamp, and is outside the generator.
 
@@ -75,12 +75,37 @@ All durations use seconds, percentages use 0–100, and intervals include the st
 
 ### ARTCC and network rows
 
+- Calculation 1.3 adds the optional `controllerTimePercentiles` object to schema 3. Each entry in `overall` and `byRating` has a `groupSize` and four thresholds in seconds, `p25`, `p50`, `p75` and `p90`. The batch interpolates sorted controller totals at index `(n - 1) × p` for each fraction, matching PostgreSQL `percentile_cont`. Each group needs at least 20 distinct controllers with one or more hours in that group. Smaller groups are omitted.
+- The overall group combines each controller's time across ratings. Rating groups use the stored `controller_sessions.user_rating` on each normalized session. Each CID contributes once per qualifying rating. A promotion can put someone in two groups, so group sizes do not add up to the overall count. The feed processor can update the rating on an open session. A change within one session cannot be timed more precisely from these rows.
 - `coverage` and `centerCoverage` contain complete UTC days staffed and the longest continuous interval with unique contributor counts. No Center staffing yields null Center records. Ties favor the earliest start within a group.
 - `records` includes the longest uninterrupted callsign group overall and for Center. `mostStaffed` ranks airports by the union of DEL, GND, TWR and RMP at the primary facility, TRACONs by APP and DEP at that facility, and Centers by CTR in the root ARTCC. Simultaneous positions count once. Group ties favor alphabetical ID.
 - `mostControllersInDay` uses distinct CIDs. `busiestDayControllerCount` is the headcount on the highest controller-hours day, which can be different.
 - `hourlyProfile` divides each UTC hour's controller-seconds by elapsed seconds for that hour, including quiet intervals and partial hours. An hour outside the window has a null average. `peakTimeline` shows aggregate staffing up to 30 minutes either side of the peak. Each point stays in effect until the next point or the exclusive chart end.
 - The vNAS row has `network.staffing` and `network.centerStaffing`. Each records the first maximum of distinct staffed ARTCCs, their IDs, and seconds for exactly or at least each count. Arrays use the count as index from zero through the observed maximum. Higher counts have zero seconds.
 - ARTCC rows have `exclusive.onlyArtccSeconds` and `exclusive.onlyCenterArtccSeconds`. An unmapped session prevents exclusive credit for the corresponding measure. Non-Center staffing elsewhere does not affect exclusive Center time. Comparisons include Center staffed seconds.
+
+### Records in calculation 1.4
+
+The batch computes all leaderboards and personal records. Schema 3 readers can skip these additive fields. Older reports omit the Records chapter. Time zones affect presentation only.
+
+- Public `highlights.leaders` lists the ten highest hour totals in a scope with at least ten qualifying controllers. One qualifying hour is required. Each row contains rank, seconds, active UTC days and favorite callsign group. `topTenPercent` uses all eligible hours in the scope as its denominator. Rank ties use the unrounded duration. A stable order fills exactly ten slots.
+- Public `highlights.sessions` contains up to five recorded sessions per DEL, GND, TWR, TRACON (APP/DEP) and CTR group with at least five distinct controllers. A controller can appear multiple times. Show callsign group, duration and rank without identifying the person or giving session dates. `peakPositions` counts distinct simultaneous primary positions. `mostContributors` chooses the earliest uninterrupted staffing interval with the most unique controllers.
+- Private `leaderIndex` matches the owner to a public table row within the same report and scope. Private network `personalRecords.sessions` includes the owner's ten longest sessions and their vNAS and local ranks among sessions of the same type. Rank all positive recorded sessions after normalization by their clipped source length, keeping reconnects separate. Equal durations share ranks. The percentile is the share of other sessions strictly shorter and requires ten sessions and a nonconstant group. `topFiveCount` includes network ranks up to five in nonconstant groups of five or more sessions, including ties outside the personal top ten.
+- The busiest seven consecutive UTC dates and most primary positions in a UTC day favor the earliest tie. Distinct facilities use the primary position mapping. Airports are facilities worked on DEL, GND, TWR or RMP. Frequent collaborators count other CIDs with positive overlap in the same ARTCC on at least ten different UTC dates. Only the count is saved.
+
+### Iron Mic in calculation 1.5
+
+The optional `ironMic` field on network and ARTCC payloads contains `months` (arrays of winners starting in January), `completedMonths` and `annual`. Only the first `completedMonths` entries count toward win totals. An additional month contains provisional leaders. The annual competition uses the full report window and becomes final at 12 completed months. The viewer tallies each winning callsign once per category and month, including ties.
+
+The generator and live tracker share [one scoring query](../shared/src/iron_mic.rs). Clip callsign sessions to each half-open UTC period, sum by prefix and suffix, then round to whole seconds. The batch reads all standings without the live display limit. The highest positive time wins each of Ground, Tower, APP/DEP and Center. APP and DEP compete as separate callsigns in one category. The contest excludes SJU_APP while all other Unwrapped statistics retain it.
+
+Credit a winner to the unique mapped root ARTCC of its controlling positions during the contest. If there are no mapped roots or several different roots, keep the result in the network calendar with no ARTCC credit. ARTCC rows keep only that area's winning callsigns and preserve the month indexes.
+
+### Peak staffing and annual standings in calculation 1.6
+
+Network and ARTCC payloads add `peakBreakdown.byPosition` and `peakBreakdown.byRating`. Each distribution counts the active controllers at that scope’s first staffing maximum, after all arrivals and departures at that instant. Use the position and rating on the active session. APP and DEP share one TRACON category. Each distribution sums to `peak.count`.
+
+Only the vNAS row adds `ironMic.runnersUp`. These are the second- and third-place annual callsigns per category, including the rank and the same contest data as the first-place rows in `annual`. Equal whole-second totals share their rank and skip subsequent ranks. Monthly and ARTCC results remain first-place only. The share image counts distinct callsigns that won at least one completed monthly contest.
 
 ## Test
 

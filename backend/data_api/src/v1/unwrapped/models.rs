@@ -41,6 +41,7 @@ pub struct Contribution {
     pub name: String,
     pub total_seconds: Option<f64>,
     pub hours_percent: Option<f64>,
+    pub category_seconds: Option<Value>,
     pub controllers_at_network_peak: Option<i32>,
 }
 

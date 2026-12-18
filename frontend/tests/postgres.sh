@@ -17,4 +17,8 @@ fixture=$(node --input-type=module -e 'import {payload} from "./tests/edition.ts
 cat ../backend/shared/migrations/20261216000000_create_unwrapped.sql \
     ../backend/shared/migrations/20261216010000_create_unwrapped_share_links.sql tests/edition.sql |
   docker exec -i "$container" psql -Xq -U postgres -d vnas_playwright -v ON_ERROR_STOP=1 -v fixture="$fixture"
+# Keep the minimal 2026 fixture to cover older editions. Generate the latest
+# edition with the real Rust calculations, serializer and publication tables.
+(cd ../backend && cargo test --locked --release -p unwrapped_processor \
+  database_test::publish_browser_edition -- --ignored --exact)
 pnpm exec playwright test --reporter=list "$@"

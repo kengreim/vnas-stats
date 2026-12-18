@@ -88,8 +88,8 @@ export function ShareCard(props: { card: Summary; suffix?: string }) {
                   >
                     <svg
                       aria-hidden="true"
-                      width="19"
-                      height="19"
+                      width="1.1875em"
+                      height="1.1875em"
                       viewBox="0 0 24 24"
                       fill="none"
                       stroke="currentColor"

@@ -1,4 +1,5 @@
 export type Edition = {
+  reportId?: string;
   year: number;
   schemaVersion: number;
   cutoff: string;
@@ -16,11 +17,15 @@ export type Comparison = {
 export type Comparisons = Record<string, Comparison>;
 export type Peak = { at: string; count: number };
 export type Timeline = { end: string; points: Peak[] };
+export const positionTypes = ["CTR", "TRACON", "TWR", "GND", "DEL"] as const;
+export type PositionType = (typeof positionTypes)[number];
 export type Contribution = Area & {
+  categorySeconds?: Partial<Record<PositionType, number>> | null;
   totalSeconds: number | null;
   hoursPercent: number | null;
 };
 export type Activity = {
+  categories?: Partial<Record<PositionType, { seconds: number }>>;
   longestActiveDayStreak: number;
   busiestDay: string;
   busiestMonth: number;
@@ -33,7 +38,60 @@ export type Activity = {
   topCallsigns: { callsign: string; seconds: number }[];
 };
 
+export type TimePercentiles = {
+  groupSize: number;
+  p25: number;
+  p50: number;
+  p75: number;
+  p90: number;
+};
+export type ControllerTimePercentiles = {
+  overall: TimePercentiles;
+  byRating: Record<string, TimePercentiles>;
+};
+
+export type IronMicWinner = {
+  category: "GND" | "TWR" | "TRACON" | "CTR";
+  callsign: string;
+  seconds: number;
+  artcc: string | null;
+};
+export type IronMic = {
+  completedMonths: number;
+  months: IronMicWinner[][];
+  annual: IronMicWinner[];
+  runnersUp?: (IronMicWinner & { rank: number })[];
+};
+
+// A missing month means the entire edition. UTC month boundaries keep
+// leap days and partial periods independent of the viewer's clock and zone.
+export function ironMicPeriodSeconds(year: number, cutoff: string, monthIndex?: number) {
+  const start = Date.UTC(year, monthIndex ?? 0, 1);
+  const end = Date.UTC(year, (monthIndex ?? 11) + 1, 1);
+  return Math.max(0, Math.min(Date.parse(cutoff), end) - start) / 1000;
+}
+
+export function uptime(seconds: number, elapsed: number) {
+  // The tracker rounds callsign time to whole seconds before ranking.
+  return elapsed > 0 ? ((100 * Math.min(seconds, elapsed)) / elapsed).toFixed(1) + "%" : "—";
+}
+
+export type PeakBreakdown = {
+  byPosition: Record<string, number>;
+  byRating: Record<string, number>;
+};
+
 export type Aggregate = {
+  peakBreakdown?: PeakBreakdown;
+  ironMic?: IronMic;
+  highlights?: Highlights;
+  records?: Records;
+  coverage?: { longest: Run };
+  centerCoverage?: { longest: Run } | null;
+  mostControllersInDay?: { date: string; controllerCount: number };
+  network?: { staffing: { peakCount: number }; centerStaffing: { peakCount: number } };
+  exclusive?: { onlyArtccSeconds: number; onlyCenterArtccSeconds: number };
+  controllerTimePercentiles?: ControllerTimePercentiles;
   staffingCoveragePercent: number;
   centerStaffedSeconds: number;
   busiestDayControllerCount: number;
@@ -49,6 +107,12 @@ export type Aggregate = {
 };
 
 export type Personal = {
+  personalRecords?: PersonalRecords;
+  leaderIndex?: number;
+  artccHoursPercent?: number;
+  artccCenterHoursPercent?: number;
+  soloSeconds?: number;
+  artccOpenings?: number;
   comparisons: Comparisons;
   firstCallsign: string;
   firstAt: string;
@@ -149,3 +213,42 @@ export function summaryText(card: Summary) {
     ...[card.headline, ...card.details].map(([label, value]) => `${label} — ${value}`),
   ].join("\n");
 }
+
+export type Run = {
+  seconds: number;
+  controllerCount: number;
+};
+type Relay = { callsign: string; run: Run };
+export type Records = {
+  longestCallsign: Relay;
+  longestCenterCallsign: Relay | null;
+  mostStaffed: Record<string, { id: string; staffedSeconds: number }>;
+};
+export type Highlights = {
+  leaders: { rank: number; seconds: number; activeDays: number; favorite: string }[];
+  topTenPercent: number | null;
+  sessions: Record<string, { rank: number; callsign: string; seconds: number }[]>;
+  peakPositions: number;
+  mostContributors: Run;
+};
+export type PersonalSession = {
+  start: string;
+  callsign: string;
+  artcc: string | null;
+  category: string;
+  seconds: number;
+  network: Comparison;
+  local: Comparison | null;
+};
+export type PersonalRecords = {
+  sessions: PersonalSession[];
+  topFiveCount: number;
+  weekStart: string;
+  weekEnd: string;
+  weekSeconds: number;
+  versatileDay: string;
+  versatilePositions: number;
+  facilityCount: number;
+  airportCount: number;
+  frequentCollaborators: number;
+};

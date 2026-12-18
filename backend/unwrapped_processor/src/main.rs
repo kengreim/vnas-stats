@@ -103,7 +103,7 @@ async fn generate(pool: &PgPool, options: Options) -> Result<uuid::Uuid> {
         now,
     )?;
     let sessions = db::load(&mut tx, &window).await?;
-    let report = edition::calculate(sessions, &window)?;
+    let report = db::build(&mut tx, &window, sessions).await?;
     let id = db::save(&mut tx, &window, &report).await?;
     tx.commit().await?;
     let network = &report.network.stats;

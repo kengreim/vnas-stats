@@ -111,6 +111,13 @@ test("personal exports require login and use only the projected fields", async (
   const image = page.getByRole("img", { name: /My year · vNAS Unwrapped/ });
   await expect(image).toHaveAttribute("alt", /OAK_TWR/);
   await expect(image).not.toHaveAttribute("alt", /PRIVATE|1234567/);
+  const recap = page.getByLabel("Recap", { exact: true });
+  await recap.selectOption("vnas");
+  await expect(page.getByRole("img", { name: /Center coverage/ })).toBeVisible();
+  await expect(image).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Share my Unwrapped" })).toHaveCount(0);
+  await recap.selectOption("me");
+  await expect(image).toHaveAttribute("alt", /OAK_TWR/);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(image).toHaveCount(0);
   await expect(page.getByText("Copy image")).toHaveCount(0);
@@ -145,4 +152,118 @@ test("partial reports are marked and still downloadable without a clipboard", as
   await expect(page.getByRole("img", { name: /vNAS Unwrapped 2026 \(preview\)/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "Save PNG" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy image" })).toHaveCount(0);
+});
+
+test("switching reviews keeps the header and pickers mounted and follows browser history", async ({
+  page,
+}) => {
+  const previous = { ...report, year: 2025, cutoff: "2026-01-01T00:00:00Z" };
+  const seattle = { id: "ZSE", name: "Seattle" };
+  const routes = {
+    "/years": [report, previous],
+    "/2026/artccs": { report, artccs: [area, seattle] },
+    "/2026/artccs/ZSE": { report, stats, ...seattle },
+    "/2025/artccs": { report: previous, artccs: [seattle] },
+    "/2025/artccs/ZSE": { report: previous, stats, ...seattle },
+  };
+  for (const [path, json] of Object.entries(routes))
+    await page.route(base + path, (route) => route.fulfill({ headers, json }));
+
+  await page.goto("/unwrapped");
+  const year = page.getByLabel("Report year");
+  const recap = page.getByLabel("Recap", { exact: true });
+  const image = page.locator(".uw-export img");
+  await expect(image).toBeVisible();
+  const controls = await page.locator("header, .uw-picker select").elementHandles();
+  expect(controls).toHaveLength(4);
+  await recap.selectOption("artccs/ZOA");
+  await expect(image).toHaveAttribute("alt", /ZOA · vNAS Unwrapped 2026/);
+  await recap.selectOption("artccs/ZSE");
+  await expect(image).toHaveAttribute("alt", /ZSE · vNAS Unwrapped 2026/);
+  await year.selectOption("2025");
+  await expect(page).toHaveURL(/unwrapped\/2025\/artccs\/ZSE$/);
+  await expect(image).toHaveAttribute("alt", /ZSE · vNAS Unwrapped 2025/);
+  await expect(recap.locator("optgroup option")).toHaveText(["ZSE · Seattle"]);
+  await expect(recap).toHaveValue("artccs/ZSE");
+  await page.goBack();
+  await expect(year).toHaveValue("2026");
+  await expect(image).toHaveAttribute("alt", /ZSE · vNAS Unwrapped 2026/);
+  await page.goBack();
+  await expect(recap).toHaveValue("artccs/ZOA");
+  await expect(image).toHaveAttribute("alt", /ZOA · vNAS Unwrapped 2026/);
+  await page.goForward();
+  await expect(recap).toHaveValue("artccs/ZSE");
+  await expect(image).toHaveAttribute("alt", /ZSE · vNAS Unwrapped 2026/);
+  await recap.selectOption("me");
+  await expect(page.getByRole("heading", { name: "Your 2026 on position" })).toBeVisible();
+  await expect(image).toHaveCount(0);
+  await recap.selectOption("vnas");
+  await expect(page).toHaveURL(/unwrapped\/2026$/);
+  await expect(image).toHaveAttribute("alt", /Center coverage/);
+  for (const el of controls) expect(await el.evaluate((node) => node.isConnected)).toBe(true);
+});
+
+test("a pending or failed ARTCC recap leaves navigation available and hides the previous export", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    base + "/2026/artccs/ZOA",
+    async (route) => {
+      await pending;
+      await route.fulfill({ headers, status: 503 });
+    },
+    { times: 1 },
+  );
+  await page.goto("/unwrapped");
+  const recap = page.getByLabel("Recap", { exact: true });
+  const save = page.getByRole("link", { name: "Save PNG" });
+  await expect(save).toBeVisible();
+  await recap.selectOption("artccs/ZOA");
+  await expect(page.getByText("Loading recap…")).toBeVisible();
+  await expect(recap).toBeEnabled();
+  await expect(save).toHaveCount(0);
+  release();
+  await expect(page.getByRole("alert")).toContainText("Unable to load this recap");
+  await expect(recap).toHaveValue("artccs/ZOA");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(save).toHaveAttribute("download", /zoa\.png/);
+});
+
+test("only a signed-in viewer can see their own row on an anonymous leaderboard", async ({
+  page,
+}) => {
+  const edition = { ...report, reportId: "same-edition" };
+  const records = {
+    longestCallsign: { callsign: "OAK_TWR", run: { controllerCount: 8, seconds: 52200 } },
+    mostStaffed: {},
+  };
+  const highlights = {
+    leaders: [{ rank: 1, seconds: 432000, activeDays: 55, favorite: "OAK_TWR" }],
+    topTenPercent: 42,
+    sessions: {},
+    peakPositions: 10,
+    mostContributors: records.longestCallsign.run,
+  };
+  await page.route(base + "/2026/vnas", (route) =>
+    route.fulfill({ headers, json: { report: edition, stats: { ...stats, records, highlights } } }),
+  );
+  let requests = 0;
+  await page.route(base + "/2026/me", (route) => {
+    requests++;
+    return route.fulfill({ headers, json: { report: edition, stats: { leaderIndex: 0 } } });
+  });
+  await page.goto("/unwrapped");
+  await page.getByRole("button", { name: "Sign in with VATSIM" }).click();
+  await expect(page.getByText("CID 1234567")).toBeVisible();
+  await page.getByRole("button", { name: "Go to Records" }).click();
+  expect(requests).toBe(0);
+  await page.getByText("Top 10 controllers by hours").click();
+  await expect(page.locator(".uw-you")).toContainText("You");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.locator(".uw-you")).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Top controllers" })).toBeVisible();
 });

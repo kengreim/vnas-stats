@@ -1,9 +1,11 @@
 //! First edition rules. Keep calculation and serialized schema versions independent.
 mod activity;
+pub mod iron_mic;
 mod network;
 mod rank;
 mod records;
 mod staffing;
+mod superlatives;
 
 use activity::{Activity, summarize};
 use anyhow::{Result, ensure};
@@ -13,7 +15,7 @@ use serde::Serialize;
 use staffing::{Crew, Peak};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const CALCULATION_VERSION: &str = "1.2";
+pub const CALCULATION_VERSION: &str = "1.6";
 pub const SCHEMA_VERSION: i32 = 3;
 const ELIGIBLE_MICROS: i64 = 3_600_000_000;
 type Timestamp = DateTime<Utc>;
@@ -25,6 +27,7 @@ fn seconds(micros: i64) -> f64 {
 #[derive(Debug, sqlx::FromRow)]
 pub struct Session {
     pub cid: i32,
+    pub user_rating: String,
     pub position: String,
     pub callsign: String,
     pub artcc: Option<String>,
@@ -76,6 +79,10 @@ pub struct Controller {
     pub already_online: bool,
     pub last_callsign: String,
     pub last_at: Timestamp,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub personal_records: Option<superlatives::PersonalRecords>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leader_index: Option<usize>,
     pub longest_session_seconds: f64,
     pub coworker_count: usize,
     pub solo_seconds: f64,
@@ -101,6 +108,8 @@ pub struct Controller {
 pub struct Area {
     pub activity: Activity,
     pub controller_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controller_time_percentiles: Option<rank::ControllerTimePercentiles>,
     pub staffed_seconds: f64,
     pub staffing_coverage_percent: f64,
     pub center_staffed_seconds: f64,
@@ -112,10 +121,14 @@ pub struct Area {
     pub busiest_day_controller_count: usize,
     pub records: records::Records,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub iron_mic: Option<iron_mic::Recap>,
+    pub highlights: superlatives::Highlights,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub network: Option<network::Network>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclusive: Option<network::Exclusive>,
     pub peak: Peak,
+    pub peak_breakdown: staffing::Breakdown,
     pub peak_timeline: staffing::Timeline,
     pub controllers_at_network_peak: usize,
     pub comparisons: Comparisons,
@@ -208,7 +221,7 @@ fn scope(
     for &s in rows {
         per_cid.entry(s.cid).or_default().push(s);
     }
-    let controllers: BTreeMap<_, _> = per_cid
+    let mut controllers: BTreeMap<_, _> = per_cid
         .into_iter()
         .map(|(cid, shifts)| {
             let first = shifts[0];
@@ -235,6 +248,8 @@ fn scope(
                     already_online: first.carry_in,
                     last_at: last.stop,
                     last_callsign: last.callsign.clone(),
+                    personal_records: None,
+                    leader_index: None,
                     longest_session_seconds: seconds(
                         shifts.iter().map(|s| s.source_micros).max().unwrap(),
                     ),
@@ -270,6 +285,7 @@ fn scope(
             hourly_profile: activity::profile(window, &activity),
             activity,
             controller_count: controllers.len(),
+            controller_time_percentiles: rank::controller_time_percentiles(&controllers, rows),
             staffed_seconds: seconds(coverage.micros),
             staffing_coverage_percent: 100.0 * coverage.micros as f64 / window_micros as f64,
             center_staffed_seconds: seconds(center_micros),
@@ -279,9 +295,17 @@ fn scope(
             most_controllers_in_day,
             busiest_day_controller_count,
             records: records::records(rows),
+            iron_mic: None,
+            highlights: superlatives::highlights(
+                rows,
+                &mut controllers,
+                micros,
+                staffing.peak_positions,
+            ),
             network: staffing.network,
             exclusive: None,
             peak: staffing.peak,
+            peak_breakdown: staffing.breakdown,
             peak_timeline: staffing.timeline,
             controllers_at_network_peak: controllers
                 .values()
@@ -369,6 +393,7 @@ pub fn calculate(sessions: Vec<Session>, window: &crate::Window) -> Result<Repor
         }
         artccs.insert(id.to_owned(), area);
     }
+    superlatives::complete(&sessions, &mut network, &mut artccs, window);
     rank_controllers(&mut network);
     let accounted = artccs.values().map(|s| s.stats.micros).sum::<i64>() + unmapped;
     let peak_count = artccs

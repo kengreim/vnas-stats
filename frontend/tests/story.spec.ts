@@ -40,25 +40,33 @@ test.afterEach(async ({ page }) => {
 test("desktop scrolling changes the share image and a year-long breakdown links to each ARTCC", async ({
   page,
 }) => {
-  await page.goto("/unwrapped");
-  await expect(page.getByRole("heading", { name: "7 on position" })).toBeVisible();
+  await page.goto("/unwrapped/2026");
+  await expect(page.getByRole("heading", { name: "10 controllers" })).toBeInViewport();
   await expect(page.getByRole("img", { name: /Staffing from/ })).toBeVisible();
   const poster = page.locator(".uw-sticky img");
-  await expect(poster).toHaveAttribute("alt", /Peak staffing — 7/);
+  await expect(poster).toHaveAttribute("alt", /Controllers — 10/);
+  await expect(page.locator(".uw-jumps button")).toHaveText([
+    "01 Coverage",
+    "02 Daily rhythm",
+    "03 Calendar",
+    "04 ARTCCs",
+    "05 Peak staffing",
+    "06 Summary",
+  ]);
   await expect(page.locator(".uw-chapter")).toHaveCount(6);
   await expect(page.getByRole("button", { name: /Next/ })).toHaveCount(0);
   await page.mouse.wheel(0, 520);
-  await expect(page.getByRole("button", { name: "Go to Coverage" })).toHaveAttribute(
+  await expect(page.getByRole("button", { name: "Go to Daily rhythm" })).toHaveAttribute(
     "aria-current",
     "step",
   );
-  await expect(poster).toHaveAttribute("alt", /Controllers — 10/);
+  await expect(poster).toHaveAttribute("alt", /Busiest UTC hour — 23Z/);
   await expect(poster).toBeInViewport();
-  await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("heading", { name: "23Z was busiest" })).toBeInViewport();
   await page.getByRole("button", { name: /02Z ·/ }).click();
   await expect(page.getByRole("button", { name: /02Z ·/ })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Go to Calendar" }).click();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByLabel("Inspect a day")).toBeInViewport();
   await page.getByLabel("Inspect a day").fill("2026-01-02");
   await expect(page.getByText("January 2 · 1h 0m")).toBeVisible();
   await page.getByRole("button", { name: "Go to ARTCCs" }).click();
@@ -68,6 +76,9 @@ test("desktop scrolling changes the share image and a year-long breakdown links 
     "vNAS share",
   ]);
   await expect(page.getByRole("table")).not.toContainText(/peak/i);
+  await page.getByRole("button", { name: "Go to Peak staffing" }).click();
+  await expect(poster).toHaveAttribute("alt", /Peak staffing — 7/);
+  await page.getByRole("button", { name: "Go to ARTCCs" }).click();
   await page.getByRole("link", { name: /ZOA/ }).click();
   await expect(page.getByText("Tied #2 of 26 · 88% of others below").first()).toBeVisible();
   await page.getByText("Skip to summary").click();
@@ -92,7 +103,7 @@ test("personal timeline, individual PNGs, scoped comparisons and reduced motion"
   await expect(image).not.toHaveAttribute("alt", /16:|1234567|percentile|Rank/);
   await page.getByText("See all comparisons").click();
   await page.getByLabel("Compare within").selectOption({ label: "ZOA" });
-  await page.getByRole("button", { name: "Preview Time on position comparison image" }).click();
+  await page.getByRole("button", { name: "Preview share card for Time on position" }).click();
   await expect(image).toHaveAttribute("alt", /Others below — 80%/);
   await expect(image).toHaveAttribute("alt", /Group — ZOA/);
   await page.getByRole("button", { name: /Back/ }).click();
@@ -159,7 +170,7 @@ test("a deferred canvas encoder cannot strand the export or restore an old card"
     HTMLCanvasElement.prototype.toBlob = () => {};
   });
   await page.goto("/unwrapped/2026");
-  await page.getByRole("button", { name: "Go to Coverage" }).click();
+  await page.getByRole("button", { name: "Go to Daily rhythm" }).click();
   await page.getByRole("button", { name: "Go to Calendar" }).click();
   await expect(page.getByRole("img", { name: /Busiest UTC day — May 2/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "Save PNG" })).toHaveAttribute(
@@ -204,7 +215,10 @@ test("invalid shared URLs stay anonymous and visitors can return to the main app
   await expect(page.getByText("This shared recap is unavailable.")).toBeVisible();
   expect(requests).toEqual([]);
   await page.getByRole("link", { name: /Explore vNAS Unwrapped/ }).click();
-  await expect(page.getByRole("heading", { name: "7 on position" })).toBeVisible();
+  await expect(page.getByLabel("Report year")).toHaveValue(db ? "2027" : "2026");
+  await expect(
+    page.getByRole("heading", { name: db ? "25 controllers" : "10 controllers" }),
+  ).toBeInViewport();
   await expect(page.getByRole("button", { name: "Sign in with VATSIM" })).toBeVisible();
 });
 
@@ -244,7 +258,7 @@ test("the desktop heatmap distinguishes similar totals, equal totals and days ou
 test("desktop comparison preview returns to the selected story when resized", async ({ page }) => {
   await page.goto("/unwrapped/2026/artccs/ZOA");
   await page.getByText("See all comparisons").click();
-  await page.getByRole("button", { name: "Preview Time staffed comparison image" }).click();
+  await page.getByRole("button", { name: "Preview share card for Time staffed" }).click();
   const img = page.locator(".uw-export img");
   await expect(img).toHaveAttribute("alt", /Others below — 88%/);
   await page.getByRole("button", { name: /Back/ }).click();
@@ -256,4 +270,117 @@ test("desktop comparison preview returns to the selected story when resized", as
   await expect(img).toHaveAttribute("alt", /Busiest UTC day/);
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.locator(".uw-jumps [aria-current]")).toContainText("Calendar");
+});
+
+test("wide desktops scale the story and keep the original PNG and sticky actions in view", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 3840, height: 2160 });
+  await page.goto("/unwrapped/2026");
+  const poster = page.locator(".uw-sticky img");
+  await expect(poster).toBeVisible();
+  const layout = async () =>
+    page.locator(".uw-flow").evaluate((el) => ({
+      story: el.clientWidth,
+      text: parseFloat(getComputedStyle(el.querySelector(".uw-caption")!).fontSize),
+      poster: el.querySelector(".uw-poster")!.clientWidth,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    }));
+  const large = await layout();
+  expect(large.story).toBeGreaterThan(2300);
+  expect(large.text).toBeGreaterThan(30);
+  expect(large.poster).toBeGreaterThan(800);
+  expect(large.overflow).toBe(0);
+  await expect(poster).toHaveJSProperty("naturalWidth", 1080);
+  await expect(poster).toHaveJSProperty("naturalHeight", 1350);
+  const save = page.getByRole("link", { name: "Save PNG" });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Go to Calendar" }).click();
+  await expect(poster).toHaveAttribute("alt", /Busiest UTC day/);
+  await expect(page.getByLabel("Inspect a day")).toBeInViewport();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1920, height: 820 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  const shorter = await layout();
+  expect(shorter.poster).toBeLessThan(large.poster);
+  expect(shorter.overflow).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const laptop = await layout();
+  expect(laptop.story).toBeLessThanOrEqual(1024);
+  expect(laptop.text).toBe(16);
+  expect(laptop.overflow).toBe(0);
+});
+
+test("year and recap controls stay usable above the story on desktop and mobile", async ({
+  page,
+}) => {
+  await page.goto("/unwrapped/2026");
+  const picker = page.locator(".uw-picker");
+  const year = page.getByLabel("Report year");
+  const recap = page.getByLabel("Recap", { exact: true });
+  await page.getByRole("button", { name: "Go to Calendar" }).click();
+  await expect(page.getByLabel("Inspect a day")).toBeInViewport();
+  await expect(picker.getByText("Year in review")).toBeInViewport({ ratio: 1 });
+  await expect(year).toBeInViewport({ ratio: 1 });
+  await expect(recap).toBeInViewport({ ratio: 1 });
+  const rect = async (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().toJSON());
+  expect((await rect(".uw-picker")).top).toBeCloseTo((await rect("header")).bottom, 0);
+  expect((await rect(".uw-jumps")).top).toBeCloseTo((await rect(".uw-picker")).bottom, 0);
+  expect((await rect(".uw-sticky")).top).toBeGreaterThan((await rect(".uw-jumps")).bottom);
+  await recap.selectOption("artccs/ZOA");
+  await expect(page).toHaveURL(/artccs\/ZOA$/);
+  await expect(page.locator(".uw-export img")).toHaveAttribute("alt", /ZOA · vNAS Unwrapped 2026/);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.getByRole("button", { name: "Go to Calendar" }).click();
+  await page.evaluate(() => window.scrollTo(0, 350));
+  await expect(year).toBeInViewport({ ratio: 1 });
+  await expect(recap).toBeInViewport({ ratio: 1 });
+  expect((await rect(".uw-picker")).top).toBeCloseTo((await rect("header")).bottom, 0);
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".uw-nav")).toContainText("Peak staffing");
+  await expect
+    .poll(async () => (await rect(".uw-nav")).top)
+    .toBeCloseTo((await rect(".uw-picker")).bottom, 0);
+});
+
+test("summary percentiles use the selected rating and support editions without rating groups", async ({
+  page,
+}) => {
+  const overall = { groupSize: 25, p25: 3600, p50: 7200, p75: 10800, p90: 14400 };
+  const student1 = { groupSize: 20, p25: 3600, p50: 5400, p75: 7200, p90: 9000 };
+  const data = (local: boolean) => ({
+    report,
+    ...(local ? area : {}),
+    stats: {
+      ...(local ? payload.area : payload.network),
+      controllerCount: 25,
+      controllerTimePercentiles: { overall, byRating: local ? {} : { student1 } },
+    },
+  });
+  await page.route(base + "/2026/vnas", (route) => route.fulfill({ headers, json: data(false) }));
+  await page.route(base + "/2026/artccs/ZOA", (route) =>
+    route.fulfill({ headers, json: data(true) }),
+  );
+  await page.goto("/unwrapped/2026");
+  await page.getByRole("button", { name: "Go to Summary" }).click();
+  const panel = page.locator(".uw-percentiles");
+  const rating = page.getByLabel("Controller rating");
+  await expect(panel).toContainText("25 controllers with at least one hour across vNAS");
+  await expect(panel.locator("dd")).toHaveText(["1h 0m", "2h 0m", "3h 0m", "4h 0m"]);
+  await rating.selectOption({ label: "S1" });
+  await expect(panel).toContainText("20 controllers with at least one hour as S1 across vNAS");
+  await expect(panel.locator("dd")).toHaveText(["1h 0m", "1h 30m", "2h 0m", "2h 30m"]);
+  await rating.selectOption("");
+  await expect(panel.locator("dd").last()).toHaveText("4h 0m");
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/unwrapped/2026/artccs/ZOA");
+  await page.getByText("Skip to summary").click();
+  await expect(panel).toContainText("25 controllers with at least one hour at ZOA");
+  await expect(rating).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });

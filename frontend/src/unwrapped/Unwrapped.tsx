@@ -1,9 +1,11 @@
-import { useParams } from "@solidjs/router";
+import { useMatch, useParams } from "@solidjs/router";
 import { useQuery } from "@tanstack/solid-query";
-import { createMemo, For, Show, snapshot } from "solid-js";
+import { createEffect, createMemo, createSignal, Errored, Loading, Show, snapshot } from "solid-js";
 import { apiUrl } from "~/api";
 import { RequireAuth, useAuth } from "~/auth/AuthProvider";
 import { Layout } from "~/components/layout/Layout";
+import { AreaOptions, RecapPicker, artccResource, type View } from "./RecapPicker";
+import { LeaderContext } from "./Records";
 import { LinkManager } from "./Sharing";
 import { StoryView } from "./Story";
 import { publicStory, personalStory } from "./stories";
@@ -28,14 +30,14 @@ function publicQuery<T>(path: `/v1/unwrapped/${string}`) {
   }));
 }
 
-type View = { year: number; resource: string };
-
 function Recap(props: { view: View }) {
   const auth = useAuth();
   const { year, resource } = props.view;
   const personal = resource === "me";
   const path = `${base}/${year}/${resource}` as const;
   const query = useQuery(() => ({
+    // Leaving My year should discard its data even though the app stays mounted.
+    gcTime: personal ? 0 : undefined,
     queryKey: personal ? ["private", auth.user()?.cid, "unwrapped", path] : ["unwrapped", path],
     queryFn: async ({ signal }) => {
       if (personal) {
@@ -50,107 +52,171 @@ function Recap(props: { view: View }) {
     retry: false,
     refetchOnWindowFocus: false,
   }));
+  // Resolve the viewer's own row only when they open the table. Never
+  // attach identifiers or an account-specific response to a public query.
+  const [opened, setOpened] = createSignal(false);
+  const [marker, setMarker] = createSignal<{ cid: number; reportId: string; index: number } | null>(
+    null,
+  );
+  createEffect(
+    () => (opened() && !personal && !preview ? auth.user()?.cid : undefined),
+    (cid) => {
+      if (!cid) return;
+      const request = new AbortController();
+      const { signal } = request;
+      auth
+        .privateRequest(`${base}/${year}/me`, { signal })
+        .then(read<PersonalReport>)
+        .then((data) => {
+          if (signal.aborted || !data?.report.reportId) return;
+          const stats =
+            resource === "vnas"
+              ? data.stats
+              : data.artccs.find((a) => artccResource(a.id) === resource)?.stats;
+          if (stats?.leaderIndex != null)
+            setMarker({ cid, reportId: data.report.reportId, index: stats.leaderIndex });
+        })
+        .catch(() => {
+          /* The anonymous table remains usable without a marker. */
+        });
+      return () => {
+        request.abort();
+        setMarker(null);
+      };
+    },
+  );
+  const viewer = {
+    open: () => setOpened(true),
+    index: () => {
+      const match = marker();
+      return match && auth.user()?.cid === match.cid && match.reportId === edition()?.reportId
+        ? match.index
+        : undefined;
+    },
+  };
   // Each edition is immutable. Rebuild the entire viewer if the API supplies a correction.
   const edition = createMemo(() => snapshot(query.data));
   return (
-    <Show
-      keyed
-      when={edition()}
-      fallback={
-        <div class="py-12">
-          <p>
-            {personal
-              ? "No eligible controlling time was recorded this year. Only non-observer, non-ATIS time in the UTC reporting window counts."
-              : "There’s no shareable summary for this selection. Try the vNAS view."}
-          </p>
-          <a class="mr-5 underline" href={`/unwrapped/${year}`}>
-            See the vNAS recap
-          </a>
-          <Show when={personal}>
-            <a class="underline" href="mailto:admin@vnas-stats.com">
-              Report missing time
-            </a>
-          </Show>
-          <Show when={personal && !preview}>
-            <LinkManager year={year} />
-          </Show>
+    <Errored
+      fallback={(_, retry) => (
+        <div role="alert" class="py-12">
+          Unable to load this recap.{" "}
+          <button
+            class="cursor-pointer underline"
+            onClick={() => {
+              void query.refetch();
+              retry();
+            }}
+          >
+            Try again
+          </button>
         </div>
-      }
+      )}
     >
-      {(story) => <StoryView story={story} />}
+      <Show
+        keyed
+        when={edition()}
+        fallback={
+          <div class="py-12">
+            <p>
+              {personal
+                ? "No eligible controlling time was recorded this year. Only non-observer, non-ATIS time in the UTC reporting window counts."
+                : "There’s no shareable summary for this selection. Try the vNAS view."}
+            </p>
+            <a class="mr-5 underline" href={`/unwrapped/${year}`}>
+              See the vNAS recap
+            </a>
+            <Show when={personal}>
+              <a class="underline" href="mailto:admin@vnas-stats.com">
+                Report missing time
+              </a>
+            </Show>
+            <Show when={personal && !preview}>
+              <LinkManager year={year} />
+            </Show>
+          </div>
+        }
+      >
+        {(story) => (
+          <LeaderContext value={viewer}>
+            <StoryView story={story}>
+              <LinkManager year={year} />
+            </StoryView>
+          </LeaderContext>
+        )}
+      </Show>
+    </Errored>
+  );
+}
+
+function Report(props: { view: View }) {
+  const auth = useAuth();
+  const { year, resource } = props.view;
+  return (
+    <Show when={resource === "me"} fallback={<Recap view={props.view} />}>
+      <Show
+        when={import.meta.env.VITE_PUBLIC_ONLY !== "true"}
+        fallback={<p>Sign-in is disabled in public preview mode.</p>}
+      >
+        <Show when={!auth.user()}>
+          <div class="pt-10 pb-5">
+            <h1 class="text-3xl font-bold">Your {year} on position</h1>
+            <p class="mt-3 max-w-xl">
+              Sign in with VATSIM to see your shifts, favorite callsigns and busiest days. Your
+              recap stays private until you choose what to share.
+            </p>
+          </div>
+        </Show>
+        <RequireAuth>
+          <Recap view={props.view} />
+        </RequireAuth>
+      </Show>
     </Show>
   );
 }
 
+function YearAreas(props: { year: number }) {
+  const params = useParams<{ id?: string }>();
+  const areas = publicQuery<{ artccs: Area[] }>(`${base}/${props.year}/artccs`);
+  return (
+    <AreaOptions
+      areas={areas.isSuccess ? areas.data?.artccs : undefined}
+      loading={areas.isPending}
+      selectedId={params.id?.toUpperCase()}
+    />
+  );
+}
+
 function EditionView(props: { view: View; years: number[] }) {
-  const { year, resource } = props.view;
-  const auth = useAuth();
-  const areas = publicQuery<{ artccs: Area[] }>(`${base}/${year}/artccs`);
-  const link = (y: number, route: string) =>
-    `/unwrapped/${y}${route === "vnas" ? "" : "/" + route}`;
-  const selectClass =
-    "max-w-full min-w-0 cursor-pointer truncate rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold";
   return (
     <>
-      <div class="mb-4 flex items-center gap-3">
-        <span class="mr-auto hidden text-lg font-bold tracking-tight sm:inline">
-          Year in review
-        </span>
-        <select
-          aria-label="Report year"
-          class={selectClass + " shrink-0"}
-          value={String(year)}
-          onChange={(event) =>
-            window.location.assign(link(Number(event.currentTarget.value), resource))
-          }
-        >
-          <For each={props.years}>{(y) => <option value={String(y)}>{y}</option>}</For>
-        </select>
-        <select
-          aria-label="Recap"
-          class={selectClass + " flex-1 sm:w-60 sm:flex-none"}
-          value={resource}
-          onChange={(event) => window.location.assign(link(year, event.currentTarget.value))}
-        >
-          <option value="vnas">All of vNAS</option>
-          <Show when={import.meta.env.VITE_PUBLIC_ONLY !== "true"}>
-            <option value="me">My year</option>
-          </Show>
-          <optgroup label="ARTCCs">
-            <For each={areas.data?.artccs}>
-              {(area) => (
-                <option value={`artccs/${encodeURIComponent(area.id)}`}>
-                  {area.id} · {area.name}
-                </option>
-              )}
-            </For>
-          </optgroup>
-        </select>
-      </div>
-      <Show when={resource === "me"} fallback={<Recap view={props.view} />}>
-        <Show
-          when={import.meta.env.VITE_PUBLIC_ONLY !== "true"}
-          fallback={<p>Sign-in is disabled in public preview mode.</p>}
-        >
-          <Show when={!auth.user()}>
-            <div class="pt-10 pb-5">
-              <h1 class="text-3xl font-bold">Your {year} on position</h1>
-              <p class="mt-3 max-w-xl">
-                Sign in with VATSIM to see your shifts, favorite callsigns and busiest days. Your
-                recap stays private until you choose what to share.
-              </p>
-            </div>
-          </Show>
-          <RequireAuth>
-            <Recap view={props.view} />
-          </RequireAuth>
+      <RecapPicker view={props.view} years={props.years}>
+        <Show when={import.meta.env.VITE_PUBLIC_ONLY !== "true"}>
+          <option value="me">My year</option>
         </Show>
+        <Show keyed when={props.view.year}>
+          {(year) => <YearAreas year={year} />}
+        </Show>
+      </RecapPicker>
+      <Show keyed when={props.view}>
+        {(view) => (
+          <Loading
+            fallback={
+              <p class="min-h-dvh py-12 text-slate-600" role="status">
+                Loading recap…
+              </p>
+            }
+          >
+            <Report view={view} />
+          </Loading>
+        )}
       </Show>
     </>
   );
 }
 
-function Editions(props: { personal?: boolean }) {
+function Editions() {
+  const personal = useMatch(() => "/unwrapped/:year/me");
   const params = useParams<{ year?: string; id?: string }>();
   const editions = preview ? null : publicQuery<Edition[]>("/v1/unwrapped/years");
   const years = createMemo(() =>
@@ -159,16 +225,15 @@ function Editions(props: { personal?: boolean }) {
   const view = createMemo(() => {
     const year = params.year ? Number(params.year) : years()[0];
     if (!years().includes(year)) return null;
-    const resource = props.personal
+    const resource = personal()
       ? "me"
       : params.id
-        ? `artccs/${encodeURIComponent(params.id.toUpperCase())}`
+        ? artccResource(params.id.toUpperCase())
         : "vnas";
     return { year, resource };
   });
   return (
     <Show
-      keyed
       when={view()}
       fallback={
         <div class="py-16">
@@ -184,19 +249,19 @@ function Editions(props: { personal?: boolean }) {
         </div>
       }
     >
-      {(current) => <EditionView view={current} years={years()} />}
+      {(current) => <EditionView view={current()} years={years()} />}
     </Show>
   );
 }
 
-export function Unwrapped(props: { personal?: boolean }) {
+export function Unwrapped() {
   return (
     <Layout>
       <section
-        class="mx-auto max-w-5xl px-5 py-4 text-slate-900 sm:px-10 md:py-6"
+        class="uw-page mx-auto px-5 pb-4 text-slate-900 sm:px-10 md:pb-6"
         style={{ "font-family": '"Plus Jakarta Sans Variable", sans-serif' }}
       >
-        <Editions personal={props.personal} />
+        <Editions />
       </section>
     </Layout>
   );

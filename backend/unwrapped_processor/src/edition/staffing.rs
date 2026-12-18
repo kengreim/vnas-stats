@@ -61,7 +61,16 @@ pub struct Participation {
     pub crew: Option<Crew>,
 }
 
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Breakdown {
+    pub by_position: BTreeMap<String, usize>,
+    pub by_rating: BTreeMap<String, usize>,
+}
+
 pub struct Staffing {
+    pub breakdown: Breakdown,
+    pub peak_positions: usize,
     pub peak: Peak,
     pub timeline: Timeline,
     pub participation: BTreeMap<i32, Participation>,
@@ -81,7 +90,10 @@ pub fn measure(rows: &[&Session], artcc: Option<&str>, window: &crate::Window) -
         at: rows[0].start,
         count: 0,
     };
+    let mut breakdown = Breakdown::default();
     let mut steps = Vec::new();
+    let mut peak_positions = 0;
+    let mut positions = BTreeMap::new();
     let mut active = BTreeMap::new();
     let mut participation = BTreeMap::<i32, Participation>::new();
     let mut crews = BTreeMap::<i32, (Peak, &Session)>::new();
@@ -106,11 +118,18 @@ pub fn measure(rows: &[&Session], artcc: Option<&str>, window: &crate::Window) -
                         participation.get_mut(cid).unwrap().peers.insert(s.cid);
                     }
                 }
+                *positions.entry(&s.position).or_insert(0usize) += 1;
                 active.insert(s.cid, s);
             } else {
+                let count = positions.get_mut(&s.position).unwrap();
+                *count -= 1;
+                if *count == 0 {
+                    positions.remove(&s.position);
+                }
                 active.remove(&s.cid);
             }
         }
+        peak_positions = peak_positions.max(positions.len());
         let count = active.len();
         let now = Peak { at, count };
         if count != before {
@@ -118,6 +137,23 @@ pub fn measure(rows: &[&Session], artcc: Option<&str>, window: &crate::Window) -
         }
         if count > peak.count {
             peak = now;
+            // Capture distinct controllers after all simultaneous reliefs.
+            // Each scope keeps its own first peak, including its rating mix.
+            breakdown = Breakdown::default();
+            for s in active.values() {
+                let mut category = s.category();
+                if !matches!(
+                    category.as_str(),
+                    "CTR" | "TRACON" | "TWR" | "GND" | "DEL" | "RMP" | "TMU" | "FSS"
+                ) {
+                    category = "OTHER".into();
+                }
+                *breakdown.by_position.entry(category).or_default() += 1;
+                *breakdown
+                    .by_rating
+                    .entry(s.user_rating.clone())
+                    .or_default() += 1;
+            }
         }
         if artcc.is_some() {
             for (&cid, &s) in &active {
@@ -143,6 +179,8 @@ pub fn measure(rows: &[&Session], artcc: Option<&str>, window: &crate::Window) -
         }
     }
     Staffing {
+        breakdown,
+        peak_positions,
         peak,
         timeline: timeline(&steps, peak.at, window),
         participation,

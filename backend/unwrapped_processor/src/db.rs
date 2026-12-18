@@ -11,7 +11,7 @@ pub async fn load(db: &mut PgConnection, window: &Window) -> Result<Vec<Session>
     // Include retired and unmapped positions, completed sessions and carry-ins.
     // Feed outages are not inferred from gaps between distinct observations.
     Ok(sqlx::query_as(
-        r#"SELECT s.cid, s.primary_position_id AS position,
+        r#"SELECT s.cid, s.user_rating::text AS user_rating, s.primary_position_id AS position,
                   c.prefix || '_' || c.suffix AS callsign,
                   root.id AS artcc, root.name AS artcc_name, f.id AS facility,
                   s.is_observer AS observer,
@@ -31,6 +31,20 @@ pub async fn load(db: &mut PgConnection, window: &Window) -> Result<Vec<Session>
     .bind(window.cutoff)
     .fetch_all(db)
     .await?)
+}
+
+pub async fn build(
+    db: &mut PgConnection,
+    window: &Window,
+    sessions: Vec<Session>,
+) -> Result<Report> {
+    let recap = edition::iron_mic::load(db, window, &sessions).await?;
+    let mut report = edition::calculate(sessions, window)?;
+    for (id, scope) in &mut report.artccs {
+        scope.stats.iron_mic = Some(recap.for_artcc(id));
+    }
+    report.network.stats.iron_mic = Some(recap);
+    Ok(report)
 }
 
 pub async fn save(db: &mut PgConnection, window: &Window, report: &Report) -> Result<Uuid> {

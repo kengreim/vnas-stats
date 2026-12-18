@@ -55,18 +55,20 @@ Make `/unwrapped/2026` the public **Year in vNAS**. Offer **See my year** throug
 
 ### The year in vNAS
 
-Open with the most controllers ever on position together during 2026. Then pull back to show how many people made the year possible. Scope every claim to the live vNAS feed. Other VATSIM activity falls outside this review.
+Open with coverage across the network and build toward the busiest moment of the year. Scope every claim to the live vNAS feed. Other VATSIM activity falls outside this review.
 
 | Card | Story and visualization |
 | --- | --- |
-| 1 · One moment | “At 01:14Z on October 17, **186 controllers** were on position across **21 ARTCCs**.” Plot a one-hour staffing timeline. |
-| 2 · Everyone who showed up | Reveal unique controllers, total controller-hours and distinct primary positions. Count a visitor just once across vNAS. Show how often at least one position was staffed and how often at least one Center was staffed. |
-| 3 · A day in vNAS | A 24-hour UTC chart answers “When do the scopes light up?” For each hour of the clock, divide controller-seconds by observed seconds across the year. Mark the hour with the most controllers on average. |
-| 4 · The busiest day | Highlight the UTC day with the most controller-hours on a year calendar. Show how many distinct controllers worked that day. The day with the largest total can differ from the instant with the highest staffing. |
-| 5 · Across the country | Show each ARTCC's share of vNAS controller-hours. Tap a row to open its story. Show unattributed time separately so the shares reconcile. |
-| 6 · Your turn | A public summary with headcount, controller-hours, peak staffing and Center coverage. Offer **Copy image** and **Save PNG**. Offer **Copy vNAS link**, **Explore an ARTCC** and **See my year**. |
+| 1 · Coverage | Reveal unique controllers, total controller-hours and distinct primary positions. Count a visitor just once across vNAS. Show how often at least one position was staffed and how often at least one Center was staffed. |
+| 2 · Daily rhythm | A 24-hour UTC chart answers “When do the scopes light up?” For each hour of the clock, divide controller-seconds by observed seconds across the year. Mark the hour with the most controllers on average. |
+| 3 · Calendar | Highlight the UTC day with the most controller-hours on a year calendar. Show how many distinct controllers worked that day. The day with the largest total can differ from the instant with the highest staffing. |
+| 4 · ARTCCs | Show each ARTCC's share of vNAS controller-hours. Tap a row to open its story. Show unattributed time separately so the shares reconcile. |
+| 5 · Peak staffing | “At 01:14Z on October 17, **186 controllers** were on position across **21 ARTCCs**.” Plot a one-hour staffing timeline and show headcounts by position type or session rating at the peak. |
+| 6 · Records | Show the longest callsign run, facility records, peak positions, the ten leading controllers by hours and the longest sessions by position type. |
+| 7 · Iron Mic | Show the monthly winners by category, callsign and ARTCC, the leaders by number of wins and an independent annual contest based on callsign uptime. |
+| 8 · Summary | A public summary with headcount, controller-hours, peak staffing and Center coverage. Offer **Copy image** and **Save PNG**. Offer **Copy vNAS link**, **Explore an ARTCC** and **See my year**. |
 
-Show each ARTCC's total controller time and share of the reporting period's network hours. Use horizontal bars to compare the shares. Keep the network peak on the vNAS timeline and each ARTCC's own peak on its local timeline. Controllers who were on position during the network peak can see that in their private recap.
+Show each ARTCC's total controller time and share of the reporting period's network hours. The CTR, TRACON (APP and DEP), TWR, GND and DEL filters compare hours and two percentages. Divide an ARTCC's hours in the selected type by all vNAS hours of that type for the network share and by that ARTCC's total controller hours for its local share. Rank by hours or local share. Use horizontal bars to compare the shares. Keep the network peak on the vNAS timeline and each ARTCC's own peak on its local timeline. Controllers who were on position during the network peak can see that in their private recap.
 
 ### Controller and ARTCC stories
 
@@ -76,8 +78,21 @@ Show each ARTCC's total controller time and share of the reporting period's netw
 | 2 · Time on frequency | “You controlled for **126h 18m** across **63 days**.” Reveal the active days on a calendar. | “Together you put in **12,480 controller-hours**. Someone was on position for **4,102 hours**.” Show how simultaneous shifts overlap. |
 | 3 · Familiar ground | “You spent **42 hours** on OAK_TWR.” Show the top three callsign groups by time and the number of distinct primary positions worked. | “**OAK_TWR** had **1,208 hours** of staffing.” Show the top three callsign groups by time staffed. |
 | 4 · The rhythm | “August was your busiest month, with **24 hours** on frequency.” Draw twelve monthly bars. | “On August 14, ZOA logged **96 controller-hours** in one day.” Highlight the busiest day on the calendar. |
-| 5 · Peak staffing | “You were there.” Highlight the viewer's interval on a short staffing timeline around their personal peak. | “**18 controllers** were on position together at **23:42Z on August 14**.” Use the same timeline without the viewer's interval. |
-| 6 · Sign-off | One portrait image with total time, days, top callsign group and peak staffing during a shift. Offer **Share my Unwrapped**, **Copy image**, **Save PNG**, **Replay** and **See ZOA's year**. | One portrait image with controller count, controller-hours, staffed hours and peak staffing. Offer **Copy image**, **Save PNG**, **Copy ARTCC link** and **See my year**. |
+| 5 · Peak staffing | “You were there.” Highlight the viewer's interval on a short staffing timeline around their personal peak. | “**18 controllers** were on position together at **23:42Z on August 14**.” Show the timeline and position and rating breakdowns at this ARTCC’s own peak. |
+| 6 · Records | Show personal sessions with local and network ranks, busiest week, position variety, frequent collaborators and contributions by ARTCC. | Show continuous runs, facility records, exclusive time, controller hours leaders and session records. |
+| 7 · Sign-off | One portrait image with total time, days, top callsign group and peak staffing during a shift. Offer **Share my Unwrapped**, **Copy image**, **Save PNG**, **Replay** and **See ZOA's year**. | List this ARTCC’s monthly Iron Mic wins and any annual category leaders. One portrait image with controller count, controller-hours, staffed hours and peak staffing. Offer **Copy image**, **Save PNG**, **Copy ARTCC link** and **See my year**. |
+
+### Iron Mic
+
+Reuse [Iron Mic scoring](../backend/unwrapped_processor/README.md#iron-mic-in-calculation-15) in the report snapshot. Show completed UTC monthly contests separately from the provisional leaders for the open month. Calculate the annual standings directly from callsign uptime over the reporting window. Use “Year-to-date leaders” until all twelve contests are complete. Show the top three in each annual vNAS category. Keep only winners in the monthly calendar and ARTCC results. Show uptime next to each duration. Divide staffed seconds by elapsed UTC seconds from the start of the month or year through the earlier of the next boundary and the report cutoff. Show one decimal place, matching the live tracker. Headline the Iron Mic share card with the number of distinct monthly winning callsigns and include the highest annual uptime. Preserve tied callsigns and credit their mapped ARTCCs. Keep the championship calendar independent of display time zones and available in the standalone preview.
+
+### Time zones and records
+
+The picker defaults to UTC and remembers the display zone in the browser. Use the offset at each event for timelines and session starts. Keep the annual hour buckets in UTC. Relabel the Daily Rhythm axis in the selected zone, including both standard and daylight time when applicable. Show the local interval of the selected UTC calendar day, clipped at the report cutoff. Never move day cells, recompute streaks or change ranks, aggregates or image totals when changing zones.
+
+“Longest sessions” opens with the five longest sessions across all eligible types. Merge the five results per type, sort by exact duration and rerank ties across types. The type filters keep their original ranks. Pair the longest continuous staffing duration with the distinct controller count from that same run. In ARTCC summaries, collapse identical Center runs and omit redundant Center facility totals. Airport coverage combines Tower, Ground, Clearance Delivery and Ramp, counting overlapping coverage once.
+
+See the [record definitions](../backend/unwrapped_processor/README.md#records-in-calculation-14) for leaderboard fields and thresholds. Signed-in viewers opening an hours table can see their own row marked using a separate private request with the same report ID. Session images contain duration, callsign, type and rank. Keep dates and exact times off the image and leave the public link projection unchanged.
 
 ### Percentile comparisons
 
@@ -99,6 +114,12 @@ Apply the 3,600-second minimum to cumulative unrounded time per comparison group
 2. Define the percentile as the share of **other** subjects with a strictly lower value. For group size `N` including the subject and `L` lower values, display `floor(100 × L / (N − 1))`. Compute from integer counts using ascending SQL `rank() - 1` for `L`. Equal values receive the same percentile. For the descending rank, use one plus the number of higher values and label ties.
 3. For example, 18 lower values among 20 other ARTCCs gives 90%. If two ARTCCs tie for third with 17 below them, both get 85%. If everyone ties, show the shared value without a percentile. Use “highest” for a sole leader. Avoid translating a percentile directly to a “top X%” badge when a tie straddles the cutoff.
 4. As a starting product choice, show controller percentiles only for groups of at least 20 people. For ARTCC groups of 2–9, show rank alone. Skip comparisons with no peers. Keep the raw achievement as the headline when neither personal metric is above the median. All eligible comparisons remain available in the details.
+
+### Hours per controller
+
+The vNAS and ARTCC summaries show the 25th, 50th (median), 75th and 90th percentiles of total time per controller in that scope. Each threshold is an interpolated duration. For example, a median of 40 hours means at least half the qualifying controllers logged 40 hours or less. Personal rankings still use the strictly-lower peer rule above.
+
+The selector defaults to **All ratings**. A controller who logged 15 hours at S1 and 25 at S2 contributes 40 hours overall, 15 to the S1 distribution and 25 to S2. Use the user rating stored on the session. Apply the one-hour and 20-person minimums independently within each scope and rating. Older editions without this optional data retain their original summaries.
 
 ### Make the highlight work for everyone
 
@@ -266,11 +287,11 @@ The [field allowlist](../backend/data_api/src/v1/unwrapped/models.rs) also inclu
 
 A successful create returns HTTP 201 with `link` metadata and a one-time `url` pointing at the frontend. An existing active link without its correct replacement ID, or an unavailable published recap, returns 409. The owner list never returns URLs or hashes. Wrong-year, revoked, expired and unknown links return the same 404. Share tests use an isolated transaction with synthetic reports and never create a live share.
 
-For each eligible comparison return the metric, scope, optional ARTCC ID, group size, percentile when available, rank and tie count. Keep peer-level controller data out of all responses.
+For each eligible comparison return the metric, scope, optional ARTCC ID, group size, percentile when available, rank and tie count. Keep controller identifiers and other controllers’ personal reports out of responses.
 
 Return typed values in seconds and UTC timestamps, plus report year, cutoff and version. Distinguish an unpublished year, unknown ARTCC, unauthorized request and a signed-in user with no eligible time. Cache public aggregate data by version. Use `private, no-store` for personal reviews, share management and token-based responses. Clear personal query state on logout.
 
-The [API](../backend/data_api/src/main.rs) accepts credentialed browser calls from the configured frontend origin. The website and API can run on separate HTTPS subdomains of the same site. Follow the [sign-in configuration](../frontend/README.md#sign-in-configuration) and verify the deployed VATSIM callback. Use the [auth provider](../frontend/src/auth/AuthProvider.tsx) for the owner view and share management. Public rankings, vNAS and ARTCC requests omit cookies. Keep vNAS and ARTCC responses aggregate-only. Suppress small-group breakdowns that would reveal an individual's activity.
+The [API](../backend/data_api/src/main.rs) accepts credentialed browser calls from the configured frontend origin. The website and API can run on separate HTTPS subdomains of the same site. Follow the [sign-in configuration](../frontend/README.md#sign-in-configuration) and verify the deployed VATSIM callback. Use the [auth provider](../frontend/src/auth/AuthProvider.tsx) for the owner view and share management. Public rankings, vNAS and ARTCC requests omit cookies. Public reports include aggregate statistics and the limited leaderboard fields described above. Suppress small-group breakdowns that would reveal an individual's activity.
 
 ### Release tests and scope
 
@@ -280,5 +301,5 @@ The [API](../backend/data_api/src/main.rs) accepts credentialed browser calls fr
 - Test crossing New Year's in both directions, UTC midnight, open sessions, observer-only activity, overlapping duplicates, position changes, same-instant relief, feed gaps, retired positions, unresolved IDs, visits to two ARTCCs and ties.
 - Test tied leaders, all-equal values, one peer, the 19/20 controller threshold, an ARTCC visitor whose global and local hours differ, and ARTCC peaks at different times. Verify that sign-ins never change the rankings.
 - Launch with totals, the shared moment and downloadable summaries for all three views. Include global controller percentiles and ARTCC staffed-hours comparisons first. Add local comparisons, top callsigns and rhythm cards once the data checks pass. If time is tight, trim animation and charts first.
-- The report includes the longest uninterrupted callsign relay and contributor counts. In a later release, **Iron Mic highlights** could link to past monthly results using the competition's own rules. Only compare years after confirming comparable coverage.
+- The report includes the longest uninterrupted callsign relay and contributor counts. Only compare years after confirming comparable coverage.
 - Leave out aircraft counts, named events, training milestones, roster membership and named teammate rankings. The first release can tell its story using recorded staffing alone.

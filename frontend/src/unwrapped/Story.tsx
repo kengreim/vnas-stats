@@ -1,10 +1,21 @@
-import { createSignal, For, onSettled, Show } from "solid-js";
+import { createSignal, For, onSettled, Show, type ParentProps } from "solid-js";
+import { instant, timeOnDate, utc } from "./TimeZone";
+import { IronMicRecap } from "./IronMic";
 import { Visual } from "./Charts";
 import { ShareCard } from "./ShareCard";
-import { LinkManager } from "./Sharing";
-import { count, type Summary } from "./summary";
+import { PublicRecords, PersonalRecords } from "./Records";
+import { duration, count, type Summary } from "./summary";
 import { type Chapter, type Ranking, type Story } from "./stories";
 import "./story.css";
+
+function caption(chapter: Chapter) {
+  if (!utc() && chapter.instant) {
+    const { at, label } = chapter.instant;
+    const local = chapter.chart?.kind === "timeline" ? timeOnDate(at) : instant(at);
+    return chapter.caption.replace(label, local);
+  }
+  return chapter.caption;
+}
 
 function rankText(r: Ranking) {
   const c = r.comparison;
@@ -88,10 +99,10 @@ function Comparisons(props: { story: Story; select: (chapter: Chapter) => void }
             <Rank item={r} personal={personal} />
             <button
               class="uw-secondary"
-              aria-label={`Preview ${r.label} comparison image`}
+              aria-label={`Preview share card for ${r.label}`}
               onClick={() => show(r)}
             >
-              Preview image
+              Preview share card
             </button>
           </div>
         )}
@@ -120,7 +131,7 @@ function CopyLink(props: { path: string }) {
   );
 }
 
-export function StoryView(props: { story: Story }) {
+export function StoryView(props: ParentProps<{ story: Story }>) {
   const story = props.story;
   const { chapters, personal } = story;
   const [index, setIndex] = createSignal(0);
@@ -140,6 +151,7 @@ export function StoryView(props: { story: Story }) {
   const scrolling = () => wide() && !extra();
   const articles: HTMLElement[] = [];
   let frame = 0;
+  const storyTop = () => parseFloat(getComputedStyle(section).scrollMarginTop);
 
   function followScroll() {
     if (!scrolling()) return;
@@ -168,7 +180,7 @@ export function StoryView(props: { story: Story }) {
       if (scrolling()) {
         if (target === 0) window.scrollTo({ top: 0 });
         else articles[target]?.scrollIntoView({ block: "start" });
-      } else if (section.getBoundingClientRect().top < 62) {
+      } else if (section.getBoundingClientRect().top < storyTop()) {
         section.scrollIntoView({ block: "start" });
       }
     });
@@ -179,8 +191,9 @@ export function StoryView(props: { story: Story }) {
         onScroll();
         return;
       }
-      const inside =
-        section.getBoundingClientRect().top < 65 && section.getBoundingClientRect().bottom > 65;
+      const bounds = section.getBoundingClientRect();
+      const top = storyTop();
+      const inside = bounds.top <= top && bounds.bottom > top;
       setWide(media.matches);
       if (inside && !extra()) move(index());
     }
@@ -222,7 +235,7 @@ export function StoryView(props: { story: Story }) {
         <Show when={chapter === chapters[0] || !scrolling()} fallback={<h2>{chapter.title}</h2>}>
           <h1>{chapter.title}</h1>
         </Show>
-        <p class="uw-caption">{chapter.caption}</p>
+        <p class="uw-caption">{caption(chapter)}</p>
         <Show when={scrolling() && chapter === chapters[last]}>
           <Visual
             chart={{ kind: "rows", items: [chapter.image.headline, ...chapter.image.details] }}
@@ -230,8 +243,46 @@ export function StoryView(props: { story: Story }) {
             cutoff={story.cutoff}
           />
         </Show>
+        <Show keyed when={chapter.publicRecords}>
+          {(stats) => <PublicRecords stats={stats} />}
+        </Show>
+        <Show keyed when={chapter.personalRecords}>
+          {(data) => (
+            <PersonalRecords
+              data={data}
+              share={(row) => {
+                const category = row.category === "TRACON" ? "APP/DEP" : row.category;
+                setExtra({
+                  label: "Session",
+                  title: row.callsign,
+                  caption:
+                    "Your recorded session compared with other " +
+                    category +
+                    " sessions across vNAS.",
+                  image: {
+                    ...chapter.image,
+                    headline: ["Session length", duration(row.seconds)],
+                    details: [
+                      ["Callsign", row.callsign],
+                      ["Position type", category],
+                      [
+                        "vNAS rank",
+                        "#" + count(row.network.rank) + " of " + count(row.network.groupSize),
+                      ],
+                    ],
+                  },
+                });
+                section.scrollIntoView({ block: "start" });
+                section.focus();
+              }}
+            />
+          )}
+        </Show>
         <Show keyed when={chapter.chart}>
           {(chart) => <Visual chart={chart} year={year} cutoff={story.cutoff} />}
+        </Show>
+        <Show keyed when={chapter.ironMic}>
+          {(mic) => <IronMicRecap {...mic} year={year} cutoff={story.cutoff} />}
         </Show>
         <Show
           when={
@@ -386,9 +437,7 @@ export function StoryView(props: { story: Story }) {
           </div>
         </Show>
       </section>
-      <Show when={personal && !preview}>
-        <LinkManager year={year} />
-      </Show>
+      <Show when={personal && !preview}>{props.children}</Show>
       <Show when={story.groups.length > 0}>
         <Comparisons
           story={story}
@@ -405,7 +454,7 @@ export function StoryView(props: { story: Story }) {
           {(chapter) => (
             <article class="uw-transcript">
               <h2>{chapter.title}</h2>
-              <p>{chapter.caption}</p>
+              <p>{caption(chapter)}</p>
               <dl class="uw-rows">
                 <For each={[chapter.image.headline, ...chapter.image.details]}>
                   {(metric) => (

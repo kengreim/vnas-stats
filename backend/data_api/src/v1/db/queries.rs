@@ -1,13 +1,7 @@
 use chrono::{DateTime, Utc};
 use sqlx::{Pool, Postgres};
 
-/// Callsigns to exclude from Iron Mic stats.
-/// Format: (prefix, suffix) - e.g., ("SJU", "APP") for SJU_APP
-const IRON_MIC_EXCLUDED_CALLSIGNS: &[(&str, &str)] = &[
-    ("SJU", "APP"),
-    // Add more exclusions here as needed:
-    // ("ABC", "CTR"),
-];
+use shared::iron_mic::{self, CallsignDurationStatsRecord};
 
 #[derive(Debug, thiserror::Error)]
 pub enum QueryError {
@@ -15,28 +9,6 @@ pub enum QueryError {
     Sql(#[from] sqlx::Error),
     #[error("illegal args for query: {0}")]
     IllegalArgs(String),
-}
-
-#[derive(sqlx::FromRow)]
-pub struct CallsignDurationStatsRecord {
-    pub prefix: String,
-    pub suffix: String,
-    pub duration_seconds: i64,
-    pub is_active: bool,
-}
-
-/// Builds a SQL exclusion clause for callsigns, or empty string if no exclusions.
-fn build_callsign_exclusion_clause() -> String {
-    if IRON_MIC_EXCLUDED_CALLSIGNS.is_empty() {
-        return String::new();
-    }
-
-    let conditions: Vec<String> = IRON_MIC_EXCLUDED_CALLSIGNS
-        .iter()
-        .map(|(prefix, suffix)| format!("(prefix = '{prefix}' AND suffix = '{suffix}')"))
-        .collect();
-
-    format!(" AND NOT ({})", conditions.join(" OR "))
 }
 
 pub async fn get_iron_mic_stats(
@@ -52,35 +24,7 @@ pub async fn get_iron_mic_stats(
         )));
     }
 
-    let exclusion_clause = build_callsign_exclusion_clause();
-    let query = format!(
-        r"
-        SELECT
-            prefix,
-            suffix,
-            SUM(
-                EXTRACT(EPOCH FROM (
-                    LEAST(COALESCE(end_time, $3), $2) - GREATEST(start_time, $1)
-                ))
-            )::BIGINT AS duration_seconds,
-            BOOL_OR(end_time IS NULL) AS is_active
-        FROM callsign_sessions
-        WHERE start_time < $2
-          AND (end_time IS NULL OR end_time > $1){exclusion_clause}
-        GROUP BY prefix, suffix
-        ORDER BY duration_seconds DESC
-        LIMIT $4
-        "
-    );
-
-    sqlx::query_as::<_, CallsignDurationStatsRecord>(&query)
-        .bind(start)
-        .bind(end)
-        .bind(now)
-        .bind(limit)
-        .fetch_all(pool)
-        .await
-        .map_err(QueryError::Sql)
+    Ok(iron_mic::standings(pool, start, end, now, Some(limit)).await?)
 }
 
 pub async fn get_latest_datafeed_updated_at(

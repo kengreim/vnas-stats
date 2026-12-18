@@ -90,13 +90,20 @@ pub async fn contributions(
     id: Uuid,
 ) -> Result<Vec<Contribution>, QueryError> {
     Ok(sqlx::query_as(
-        "SELECT artcc_id AS id, name, total_seconds,
+        "SELECT artcc_id AS id, name, total_seconds, category_seconds,
                 100.0 * total_seconds / NULLIF(network_seconds,0) AS hours_percent,
                 controllers_at_network_peak
          FROM (
              SELECT artcc_id, name, (n.payload#>>'{activity,totalSeconds}')::float8 AS network_seconds,
                     CASE WHEN (a.payload->>'controllerCount')::int >= 2
                          THEN (a.payload#>>'{activity,totalSeconds}')::float8 END AS total_seconds,
+                    CASE WHEN (a.payload->>'controllerCount')::int >= 2
+                              AND a.payload#>'{activity,categories}' IS NOT NULL
+                         THEN COALESCE((
+                             SELECT jsonb_object_agg(key, value->'seconds')
+                             FROM jsonb_each(a.payload#>'{activity,categories}')
+                             WHERE key IN ('CTR', 'TRACON', 'TWR', 'GND', 'DEL')
+                         ), '{}'::jsonb) END AS category_seconds,
                     CASE WHEN (a.payload->>'controllerCount')::int >= 2
                          THEN (a.payload->>'controllersAtNetworkPeak')::int END AS controllers_at_network_peak
              FROM unwrapped.artcc_stats a JOIN unwrapped.network_stats n USING(report_id)
@@ -162,6 +169,30 @@ mod tests {
         .bind(ids[1])
         .execute(&mut *tx)
         .await?;
+        // Per-type times follow the same suppression rule as total time.
+        sqlx::query(
+            r#"INSERT INTO unwrapped.network_stats(report_id,payload)
+               VALUES ($1,'{"activity":{"totalSeconds":120}}')"#,
+        )
+        .bind(ids[0])
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            r#"UPDATE unwrapped.artcc_stats
+               SET payload=jsonb_build_object(
+                 'controllerCount', CASE WHEN artcc_id='ZOA' THEN 2 ELSE 1 END,
+                 'activity','{"totalSeconds":60,"categories":{"CTR":{"seconds":45,"percent":75},"OTHER":{"seconds":15}}}'::jsonb)
+               WHERE report_id=$1"#,
+        )
+        .bind(ids[0])
+        .execute(&mut *tx)
+        .await?;
+        let parts = contributions(&mut *tx, ids[0]).await?;
+        assert_eq!(
+            parts[0].category_seconds,
+            Some(serde_json::json!({"CTR":45}))
+        );
+        assert_eq!(parts[1].category_seconds, None);
         assert!(years(&mut *tx).await?.iter().all(|r| r.year != 9001));
         assert!(edition(&mut *tx, 9001, Source::Published).await?.is_none());
 

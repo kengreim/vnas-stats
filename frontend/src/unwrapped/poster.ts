@@ -76,7 +76,7 @@ function scope(ctx: CanvasRenderingContext2D) {
   }
   target(956, 196, 2.76, tracked);
   line("M946 186L877 117", tracked);
-  block(751, 61, ["UAL426", "350C", "613 462", "KSFO"], tracked);
+  block(751, 61, ["UAL426", "340C", "613 462", "KSFO"], tracked);
   target(706, 282, -0.83, other);
   line("M716 292L770 346", other);
   block(780, 320, ["SWA821", "330C", "452 438"], other);

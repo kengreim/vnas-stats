@@ -9,10 +9,15 @@ export const Router = createRouter({
   routes: [
     { path: "/", component: () => <App /> },
     { path: "/ironmic/:year/:month", component: IronMicHistory },
-    { path: "/unwrapped", component: () => <Unwrapped /> },
-    { path: "/unwrapped/:year", component: () => <Unwrapped /> },
-    { path: "/unwrapped/:year/artccs/:id", component: () => <Unwrapped /> },
-    { path: "/unwrapped/:year/me", component: () => <Unwrapped personal /> },
+    {
+      path: [
+        "/unwrapped",
+        "/unwrapped/:year",
+        "/unwrapped/:year/artccs/:id",
+        "/unwrapped/:year/me",
+      ],
+      component: Unwrapped,
+    },
     { path: "/unwrapped/:year/share/:token", component: SharedPage },
     { path: "/privacy", component: Privacy },
   ],

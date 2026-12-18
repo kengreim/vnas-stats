@@ -8,7 +8,10 @@ export default defineConfig({
   use: { baseURL: site },
   webServer: [
     {
-      command: "pnpm exec vite --host 127.0.0.1 --port 4173 --strictPort",
+      command:
+        process.env.VNAS_TEST_BUILD === "1"
+          ? "pnpm exec vite build --outDir node_modules/.vite/unwrapped-test && pnpm exec vite preview --outDir node_modules/.vite/unwrapped-test --host 127.0.0.1 --port 4173 --strictPort"
+          : "pnpm exec vite --host 127.0.0.1 --port 4173 --strictPort",
       env: { VITE_API_BASE_URL: api },
       url: site,
     },

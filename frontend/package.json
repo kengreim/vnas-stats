@@ -10,7 +10,11 @@
     "test": "playwright test",
     "test:postgres": "bash tests/postgres.sh",
     "lint": "eslint . --ext .ts,.tsx",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "preview:export": "node preview/export-data.ts",
+    "preview:dev": "vite --config preview/vite.config.ts",
+    "preview:build": "tsc -p preview && vite build --config preview/vite.config.ts && cd preview/dist && python3 -m zipfile -c ../vnas-unwrapped-preview.zip .",
+    "preview:test": "playwright test --config preview/playwright.config.ts"
   },
   "dependencies": {
     "@dschz/solid-uplot": "^1.2.1",
