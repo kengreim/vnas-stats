@@ -1,11 +1,11 @@
 //! Use a dedicated session for both the ownership lock and temporary staging.
 //! Neither survives a lost connection. Only `publish()` changes the public queue.
 use super::{
-    Spool,
+    GapLimits, Spool,
     archive::{self, Poll},
 };
 use anyhow::{Result, ensure};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
 use object_store::ObjectStore;
 use shared::ingestion;
@@ -54,7 +54,7 @@ impl Primary {
         store: &dyn ObjectStore,
         lo: DateTime<Utc>,
         hi: DateTime<Utc>,
-        gap: TimeDelta,
+        limits: GapLimits,
     ) -> Result<()> {
         // This update waits for any processor batch already in progress.
         let accepted: bool = sqlx::query_scalar(
@@ -69,7 +69,7 @@ impl Primary {
             return Ok(());
         }
         info!(%lo, %hi, "recovering missing polls from R2");
-        let keys = archive::window(store, lo, hi, gap).await?;
+        let keys = archive::window(store, lo, hi, limits).await?;
         let mut downloads = stream::iter(keys)
             .map(|key| archive::get(store, key))
             .buffered(6);
@@ -130,7 +130,7 @@ impl Primary {
         &mut self,
         spool: &Spool,
         store: &dyn ObjectStore,
-        gap: TimeDelta,
+        limits: GapLimits,
     ) -> Result<bool> {
         let mut cursor = self.last;
         let mut consumed = Vec::new();
@@ -159,8 +159,8 @@ impl Primary {
                 }
                 if let Some(lo) = cursor {
                     ensure!(poll.captured > lo, "non-monotonic capture clock");
-                    if poll.captured - lo > gap {
-                        self.recover(store, lo, poll.captured, gap).await?;
+                    if poll.captured - lo > limits.trigger {
+                        self.recover(store, lo, poll.captured, limits).await?;
                     }
                 }
                 cursor = Some(poll.captured);

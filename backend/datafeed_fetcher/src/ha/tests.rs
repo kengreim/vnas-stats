@@ -4,7 +4,11 @@ use object_store::memory::InMemory;
 use object_store::throttle::{ThrottleConfig, ThrottledStore};
 use sqlx::{Connection, PgConnection, PgPool};
 
-const GAP: TimeDelta = TimeDelta::seconds(25);
+// Short synthetic windows for the original outage/replay fixtures.
+const STRICT: GapLimits = GapLimits {
+    trigger: TimeDelta::seconds(25),
+    critical: TimeDelta::seconds(25),
+};
 
 fn at(seconds: i64) -> DateTime<Utc> {
     "2026-12-31T23:59:30Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::seconds(seconds)
@@ -36,17 +40,25 @@ async fn backup_survives_restart_and_checks_both_seams() -> Result<()> {
     let backup = Spool::open(dir.path().into()).await?;
     assert!(backup.upload(&store).await?);
     assert_eq!(backup.files().await?.len(), 0);
-    assert!(archive::window(&store, at(0), at(45), GAP).await.is_err());
+    assert!(
+        archive::window(&store, at(0), at(45), STRICT)
+            .await
+            .is_err()
+    );
     put(&store, &poll(45, 45)).await?;
     put(&store, &poll(0, 0)).await?;
-    let keys = archive::window(&store, at(0), at(45), GAP).await?;
+    let keys = archive::window(&store, at(0), at(45), STRICT).await?;
     assert_eq!(keys.len(), 2);
     assert_eq!(keys[0], first.key());
     let restored = archive::get(&store, keys[0].clone()).await?;
     assert_eq!(restored.id, first.id);
     assert_eq!(restored.payload, first.payload);
     store.delete(&first.key()).await?;
-    assert!(archive::window(&store, at(0), at(45), GAP).await.is_err());
+    assert!(
+        archive::window(&store, at(0), at(45), STRICT)
+            .await
+            .is_err()
+    );
     assert!(Poll::decode(&first.encode()?, "wrong").is_err());
     Ok(())
 }
@@ -85,7 +97,7 @@ async fn ha_replay(pool: PgPool) -> Result<()> {
     store.put(&broken.key(), vec![0].into()).await?;
     put(&store, &poll(45, 45)).await?;
     put(&store, &poll(61, 60)).await?;
-    assert!(primary.drain(&spool, &store, GAP).await.is_err());
+    assert!(primary.drain(&spool, &store, STRICT).await.is_err());
     drop(primary);
     assert!(!allowed(&pool).await?);
     assert_eq!(spool.files().await?.len(), 1);
@@ -107,7 +119,7 @@ async fn ha_replay(pool: PgPool) -> Result<()> {
         );
         spool.save(&poll(75, 60)).await
     };
-    let (drained, ()) = tokio::try_join!(primary.drain(&spool, &store, GAP), during_replay)?;
+    let (drained, ()) = tokio::try_join!(primary.drain(&spool, &store, STRICT), during_replay)?;
     assert!(drained && allowed(&pool).await?);
     assert_eq!(spool.files().await?.len(), 0);
     let times: Vec<DateTime<Utc>> =
@@ -123,7 +135,7 @@ async fn ha_replay(pool: PgPool) -> Result<()> {
     spool.save(&poll(90, 90)).await?;
     let mut primary = claim(&pool).await?;
     // Steady-state ingestion works with no backup coverage.
-    primary.drain(&spool, &InMemory::new(), GAP).await?;
+    primary.drain(&spool, &InMemory::new(), STRICT).await?;
     assert!(allowed(&pool).await?);
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM datafeed_queue")
@@ -133,7 +145,12 @@ async fn ha_replay(pool: PgPool) -> Result<()> {
     );
     // Simulate a later outage during this same primary session.
     spool.save(&poll(180, 180)).await?;
-    assert!(primary.drain(&spool, &InMemory::new(), GAP).await.is_err());
+    assert!(
+        primary
+            .drain(&spool, &InMemory::new(), STRICT)
+            .await
+            .is_err()
+    );
     assert!(!allowed(&pool).await?);
     Ok(())
 }
@@ -156,7 +173,7 @@ async fn ha_commit_failure(pool: PgPool) -> Result<()> {
     .await?;
     let mut primary = claim(&pool).await?;
     spool.save(&poll(15, 15)).await?;
-    assert!(primary.drain(&spool, &store, GAP).await.is_err());
+    assert!(primary.drain(&spool, &store, STRICT).await.is_err());
     drop(primary);
     assert!(!allowed(&pool).await?);
     assert_eq!(
@@ -175,11 +192,11 @@ async fn ha_commit_failure(pool: PgPool) -> Result<()> {
         .execute(&pool)
         .await?;
     let mut primary = claim(&pool).await?;
-    assert!(primary.drain(&spool, &store, GAP).await?);
+    assert!(primary.drain(&spool, &store, STRICT).await?);
     assert!(allowed(&pool).await?);
     // A different UUID before the checkpoint must never be silently deleted.
     spool.save(&poll(1, 1)).await?;
-    assert!(primary.drain(&spool, &store, GAP).await.is_err());
+    assert!(primary.drain(&spool, &store, STRICT).await.is_err());
     assert_eq!(spool.files().await?.len(), 1);
     Ok(())
 }
@@ -228,5 +245,95 @@ async fn ha_s3_transport() -> Result<()> {
         item.payload
     );
     server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn critical_gap_includes_both_boundaries() -> Result<()> {
+    let limits = GapLimits::new(15, 65, 360)?;
+    assert!(GapLimits::new(15, 65, 60).is_err());
+    let store = InMemory::new();
+    // Even an acceptable gap must wait for evidence of completed uploads.
+    assert!(
+        archive::window(&store, at(0), at(303), limits)
+            .await
+            .is_err()
+    );
+    put(&store, &poll(400, 400)).await?;
+    // The longest known blip, when shared by both collectors, should pass.
+    let end = at(303) + TimeDelta::microseconds(197_448);
+    archive::window(&store, at(0), end, limits).await?;
+    archive::window(&store, at(0), at(360), limits).await?;
+    assert!(
+        archive::window(&store, at(0), at(361), limits)
+            .await
+            .is_err()
+    );
+    put(&store, &poll(15, 15)).await?;
+    assert!(
+        archive::window(&store, at(0), at(390), limits)
+            .await
+            .is_err()
+    );
+    put(&store, &poll(380, 380)).await?;
+    assert!(
+        archive::window(&store, at(0), at(390), limits)
+            .await
+            .is_err()
+    );
+    put(&store, &poll(200, 200)).await?;
+    assert_eq!(
+        archive::window(&store, at(0), at(390), limits).await?.len(),
+        3
+    );
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../shared/migrations")]
+#[ignore = "requires disposable PostgreSQL 18"]
+async fn ha_critical_pause_preserves_later_polls(pool: PgPool) -> Result<()> {
+    let limits = GapLimits::new(15, DEFAULT_TRIGGER_SECONDS, DEFAULT_CRITICAL_SECONDS)?;
+    let dir = tempfile::tempdir()?;
+    let spool = Spool::open(dir.path().into()).await?;
+    let store = InMemory::new();
+    let mut primary = claim(&pool).await?;
+    // No bucket access is required for three missed cycles plus jitter.
+    spool.save(&poll(0, 0)).await?;
+    spool.save(&poll(65, 65)).await?;
+    primary.drain(&spool, &store, limits).await?;
+    assert!(allowed(&pool).await?);
+    // Four missed cycles trigger recovery. Keep the gap's recovered poll.
+    put(&store, &poll(100, 100)).await?;
+    put(&store, &poll(141, 140)).await?;
+    spool.save(&poll(140, 140)).await?;
+    primary.drain(&spool, &store, limits).await?;
+    put(&store, &poll(600, 600)).await?;
+    spool.save(&poll(590, 590)).await?;
+    let err = primary.drain(&spool, &store, limits).await.unwrap_err();
+    assert!(err.to_string().contains("critical gap"), "{err}");
+    drop(primary);
+    assert!(!allowed(&pool).await?);
+    spool.save(&poll(605, 605)).await?;
+    spool.save(&poll(620, 620)).await?;
+    assert_eq!(spool.files().await?.len(), 3);
+    assert_eq!(
+        sqlx::query_scalar::<_, DateTime<Utc>>("SELECT last_poll FROM datafeed_ingestion")
+            .fetch_one(&pool)
+            .await?,
+        at(140)
+    );
+    // Repair coverage. Each remaining interval is below the critical limit.
+    put(&store, &poll(365, 365)).await?;
+    let mut primary = claim(&pool).await?;
+    primary.drain(&spool, &store, limits).await?;
+    assert!(allowed(&pool).await?);
+    let times: Vec<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT created_at FROM datafeed_queue ORDER BY created_at")
+            .fetch_all(&pool)
+            .await?;
+    // The upload at 141 confirmed the first window and is a real poll
+    // inside the second window, even though its version repeats 140.
+    assert_eq!(times, [0, 65, 100, 140, 141, 365, 590, 605, 620].map(at));
+    assert_eq!(spool.files().await?.len(), 0);
     Ok(())
 }

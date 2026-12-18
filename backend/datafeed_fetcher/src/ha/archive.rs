@@ -1,5 +1,6 @@
 //! The backup is a single ordered writer. Poll time, never updatedAt, names
 //! an object. A later upload witnesses completion of all earlier uploads.
+use super::GapLimits;
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures::TryStreamExt;
@@ -88,7 +89,7 @@ pub(super) async fn window(
     store: &dyn ObjectStore,
     lo: DateTime<Utc>,
     hi: DateTime<Utc>,
-    max_gap: TimeDelta,
+    limits: GapLimits,
 ) -> Result<Vec<Path>> {
     let mut witnessed = false;
     for at in [hi, hi + TimeDelta::hours(1)] {
@@ -116,13 +117,26 @@ pub(super) async fn window(
         cursor += TimeDelta::hours(1);
     }
     objects.sort_unstable();
+    // Include the intervals from/to the two live polls even if R2 had
+    // no intervening polls. Only the largest remaining gap blocks release.
     let mut previous = lo;
+    let mut largest = (lo, lo);
     for at in objects.iter().map(|(t, _)| *t).chain([hi]) {
-        ensure!(
-            at - previous <= max_gap,
-            "missing backup coverage from {previous} to {at}"
-        );
+        if at - previous > largest.1 - largest.0 {
+            largest = (previous, at);
+        }
         previous = at;
+    }
+    let (start, end) = largest;
+    let remaining = end - start;
+    ensure!(
+        remaining <= limits.critical,
+        "critical gap in backup coverage from {start} to {end} exceeds {} seconds",
+        limits.critical.num_seconds()
+    );
+    if remaining > limits.trigger {
+        tracing::warn!(%start, %end, gap_ms = remaining.num_milliseconds(),
+            "incomplete backup coverage within tolerance, continuing recovery");
     }
     Ok(objects.into_iter().map(|(_, key)| key).collect())
 }

@@ -14,6 +14,28 @@ use tokio::{fs, io::AsyncWriteExt, sync::Notify, time::sleep};
 use tracing::{info, warn};
 use uuid::Uuid;
 
+const DEFAULT_TRIGGER_SECONDS: u64 = 65;
+const DEFAULT_CRITICAL_SECONDS: u64 = 360;
+
+#[derive(Clone, Copy)]
+struct GapLimits {
+    trigger: TimeDelta,
+    critical: TimeDelta,
+}
+
+impl GapLimits {
+    fn new(interval: u64, trigger: u64, critical: u64) -> Result<Self> {
+        ensure!(
+            interval > 0 && interval < trigger && trigger <= critical && critical <= 3600,
+            "require 0 < polling interval < VNAS_R2_GAP_SECONDS <= VNAS_R2_CRITICAL_GAP_SECONDS <= 3600"
+        );
+        Ok(Self {
+            trigger: TimeDelta::seconds(i64::try_from(trigger)?),
+            critical: TimeDelta::seconds(i64::try_from(critical)?),
+        })
+    }
+}
+
 struct Spool {
     dir: PathBuf,
     _lock: std::fs::File,
@@ -121,7 +143,7 @@ async fn deliver(
     health: &RwLock<Health>,
     store: &dyn ObjectStore,
     database: Option<&str>,
-    gap: TimeDelta,
+    limits: GapLimits,
 ) -> Result<()> {
     let mut primary = None;
     loop {
@@ -131,10 +153,14 @@ async fn deliver(
                     primary = Some(Primary::connect(url).await?);
                 }
                 // Include a current live poll before releasing any old spool.
-                if health.read().captured.is_none_or(|t| Utc::now() - t > gap) {
+                if health
+                    .read()
+                    .captured
+                    .is_none_or(|t| Utc::now() - t > limits.trigger)
+                {
                     return Ok(false);
                 }
-                primary.as_mut().unwrap().drain(spool, store, gap).await
+                primary.as_mut().unwrap().drain(spool, store, limits).await
             } else {
                 spool.upload(store).await
             }
@@ -177,12 +203,14 @@ pub(super) async fn run(role: &str) -> Result<()> {
         _ => anyhow::bail!("VNAS_R2_ROLE must be primary or backup"),
     };
     let interval = seconds("VNAS_STATS__FETCHER__INTERVAL_SECONDS", 15)?;
-    let gap = seconds("VNAS_R2_GAP_SECONDS", 25)?;
-    ensure!(
-        interval > 0 && interval < gap && gap <= 3600,
-        "require 0 < interval < gap <= 3600"
-    );
-    let gap = TimeDelta::seconds(i64::try_from(gap)?);
+    let trigger = seconds("VNAS_R2_GAP_SECONDS", DEFAULT_TRIGGER_SECONDS)?;
+    let critical = seconds(
+        "VNAS_R2_CRITICAL_GAP_SECONDS",
+        DEFAULT_CRITICAL_SECONDS.max(trigger),
+    )?;
+    let limits = GapLimits::new(interval, trigger, critical)?;
+    // Health checks track poll cadence independently of the recovery policy.
+    let freshness = TimeDelta::seconds(i64::try_from(interval)? * 5);
     let store = AmazonS3Builder::new()
         .with_endpoint(variable("VNAS_R2_ENDPOINT")?)
         .with_region("auto")
@@ -198,7 +226,7 @@ pub(super) async fn run(role: &str) -> Result<()> {
             "/health",
             get(move || async move {
                 let h = status.read();
-                let fresh = |t: DateTime<Utc>| Utc::now() - t < gap * 3;
+                let fresh = |t: DateTime<Utc>| Utc::now() - t < freshness;
                 let ok =
                     !h.retrying && h.captured.is_some_and(fresh) && h.delivered.is_some_and(fresh);
                 (
@@ -216,10 +244,13 @@ pub(super) async fn run(role: &str) -> Result<()> {
         )
         .route("/live", get(|| async { "running" }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
-    info!(role, interval, "starting durable datafeed collection");
+    info!(
+        role,
+        interval, trigger, critical, "starting durable datafeed collection"
+    );
     tokio::select! {
         result = capture(&spool, &health, Duration::from_secs(interval)) => result,
-        result = deliver(&spool, &health, &store, database.as_deref(), gap) => result,
+        result = deliver(&spool, &health, &store, database.as_deref(), limits) => result,
         result = axum::serve(listener, app) => Ok(result?),
         () = shared::shutdown_listener(None) => Ok(()),
     }

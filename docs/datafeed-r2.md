@@ -52,7 +52,8 @@ Use the `backend` build context and the existing Dockerfiles. Keep each resource
 | --- | --- |
 | Processor.Dockerfile | `VNAS_R2_ROLE=primary`. No R2 secret or spool. |
 | Fetcher.Dockerfile | `VNAS_R2_ROLE=primary`, the same four R2 variable names as agents with the **read-only** credential, `VNAS_R2_SPOOL=/var/lib/vnas`, and a persistent volume mounted at `/var/lib/vnas`. |
-| Both fetchers | Optional `VNAS_STATS__FETCHER__INTERVAL_SECONDS` (15) and `VNAS_R2_GAP_SECONDS` (25). Use a gap larger than a normal polling interval including HTTP time. The largest allowed configuration is 3600 seconds. |
+| Both fetchers | Optional `VNAS_STATS__FETCHER__INTERVAL_SECONDS` (15). Health checks flag stale capture or delivery after five polling intervals. |
+| Primary fetcher | Optional `VNAS_R2_GAP_SECONDS` (65) and `VNAS_R2_CRITICAL_GAP_SECONDS` (360). Set the trigger above the poll interval and the critical limit at least as high as the trigger. Both are capped at 3600 seconds. If a custom trigger exceeds 360, the default critical limit follows it. |
 
 1. Verify a database backup, check agents and pause automatic deployments. Stop the old production fetcher, let the old queue drain, then stop the old processor. Do not let a pre-upgrade binary consume or write during the cutover. Use stop-before-start deployments for the collectors.
 2. Deploy the new processor with the role set. It applies [the migration](../backend/shared/migrations/20261219000000_datafeed_recovery.sql) and enables the gate before its first batch. Its health response should say it is waiting. If roles are separate, grant the primary role access to select and update `datafeed_ingestion`, read `datafeed_messages` and `datafeed_payloads`, read and insert `datafeed_queue` and create temporary tables.
@@ -65,7 +66,21 @@ An unconfigured **fresh** database starts with recovery disabled so the existing
 
 The processor container is allowed to start, migrate and listen. Before every batch it locks the coordination row and checks the readiness flag and live primary lock. The primary acquires that row before claiming ownership. Losing the connection invalidates permission to consume even if the flag still says ready. An existing batch may finish before reconciliation starts. No batch can see private staging.
 
-For a gap **greater than 25 seconds** by default, production looks for an upload at or after the first resumed poll in that UTC hour or the next. This lets outstanding PUTs finish. It lists each intervening hour and checks both boundaries and internal spacing against the same threshold. The primary uses the original poll time as `created_at`, independent of `updatedAt`. The processor keeps every poll and applies each distinct feed version once. A poll arriving after the last staging scan goes into the next batch. A failed publish retries from the last committed point. The processor also checks the queue every five seconds if a notification is missed.
+The primary compares consecutive successful capture times when the next poll arrives. With 15-second polls, three missed polls usually put the next success about 60 seconds after the previous one. Four missed polls usually put it about 75 seconds later. The 65-second trigger allows some variation from request time.
+
+| Default condition | Action |
+| --- | --- |
+| Production interval ≤ 65 seconds | Continue normally without an R2 lookup. |
+| Production interval > 65 seconds | Close the gate and check R2. |
+| Largest remaining interval ≤ 65 seconds | Publish the recovered and live polls together. |
+| Largest remaining interval > 65 and ≤ 360 seconds | Log a warning and publish all available polls. |
+| Largest remaining interval > 360 seconds | Keep the gate closed. Retain new polls on disk and retry. |
+
+Recovery first requires an upload at or after the first resumed poll in that UTC hour or the next. This lets outstanding PUTs finish. An unavailable bucket or missing confirmation keeps the gate closed regardless of the size of the gap. The primary lists each intervening hour and checks the largest spacing between the two live polls, including both boundaries and all available backup polls. A long outage with continuous backup coverage can therefore recover automatically.
+
+While blocked, the primary keeps capturing into its persistent volume and agents keeps uploading independently. The processor waits and the database checkpoint stays put. Monitor disk space and use `/health` for alerts and `/live` for restart decisions so a readiness failure does not interrupt collection. Once coverage is restored, the next successful retry publishes the backlog before reopening the gate.
+
+The primary uses the original poll time as `created_at`, independent of `updatedAt`. The processor keeps every poll and applies each distinct feed version once. A poll arriving after the last staging scan goes into the next batch. A failed publish retries from the last committed point. The processor also checks the queue every five seconds if a notification is missed.
 
 Check state from the vNAS database. Use the processor's health response and the fetcher logs alongside the saved status, since `ready` alone cannot establish connection ownership.
 
@@ -80,7 +95,7 @@ ORDER BY processed_at DESC LIMIT 5;
 
 - If agents or R2 fails while production polls normally, production continues. Fix backup delivery before doing maintenance. Alert on failed health checks and on growing disk usage on either host.
 - If production PostgreSQL goes offline, primary polls accumulate on its volume. The primary retries connection and checks for missing coverage between saved polls. If Docker stops on production, agents covers that interval.
-- If recovery encounters a missing object, too much time between polls, a malformed payload or a database error, delivery retries after ten seconds. Processing stays gated. Keep the spool intact, check the warning and repair credentials, storage, clocks or missing objects. The SQL transaction protects against half a release.
+- If recovery encounters a missing listed object, a gap above the critical limit, a malformed payload or a database error, delivery retries after ten seconds. Processing stays gated. Keep the spool intact, check the warning and repair credentials, storage, clocks or missing objects. The SQL transaction protects against half a release.
 - If a genuinely unavailable interval cannot be recovered, decide explicitly whether to accept losing **all backup polls in that gap**. The primary logs the UTC `lo` and `hi` boundaries before each recovery attempt. Only after reviewing them, set `accept_gap_until` to that exact `hi` timestamp, including microseconds. This authorizes skipping gaps ending at or before that point, including any earlier gaps in the same pending batch. Successful publication through that point clears it. Never set it to a future date. This does not bypass payload validation or ordering checks.
 
 ```sql
