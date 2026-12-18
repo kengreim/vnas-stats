@@ -117,11 +117,17 @@ test("a recipient sees only previewed fields through edits, replacement and revo
 }) => {
   test.skip(!db, "Run pnpm test:postgres for real share mutations");
   await login(page);
+  await expect(page.locator(".uw-export img")).toHaveAttribute(
+    "alt",
+    /Year to date · Through Dec 16, 12:00 UTC/,
+  );
+  await expect(page.locator(".uw-story time").first()).toHaveText("Dec 16, 12:00 UTC");
   await page.getByRole("button", { name: "Share my Unwrapped" }).click();
   const editor = page.locator(".uw-editor");
   await editor.getByLabel("Active days", { exact: true }).uncheck();
   await editor.getByText("Preview shared recap").click();
   await expect(editor.locator(".uw-projection")).toContainText("25h 0m");
+  await expect(editor.locator(".uw-projection")).toContainText("Through Dec 16, 12:00 UTC");
   await editor.getByLabel("Link expiry").selectOption("7");
   await editor.getByText("Create public link").click();
   const url = editor.getByLabel("Share URL");
@@ -131,6 +137,7 @@ test("a recipient sees only previewed fields through edits, replacement and revo
   await recipient.goto(original);
   const projection = recipient.locator(".uw-projection");
   await expect(projection).toContainText("25h 0m");
+  await expect(projection).toContainText("Through Dec 16, 12:00 UTC");
   await expect(recipient.locator("body")).not.toContainText(/1234567|Active days|OAK_TWR|16:20/);
   await expect(recipient.locator("meta[name=robots]")).toHaveAttribute(
     "content",

@@ -2,7 +2,7 @@ import { useParams } from "@solidjs/router";
 import { createSignal, For, onSettled, Show } from "solid-js";
 import { apiUrl } from "../api";
 import { useAuth } from "../auth/AuthProvider";
-import { duration, count } from "./summary";
+import { duration, count, yearToDate } from "./summary";
 import "./story.css";
 
 const labels = {
@@ -25,6 +25,7 @@ const keys = Object.keys(labels) as Field[];
 type Link = { id: string; active: boolean; fields: Field[]; expiresAt: string | null };
 type Shared = {
   year: number;
+  cutoff: string;
   stats: Partial<Record<Exclude<Field, "topCallsigns" | "biggestCrew">, number | boolean>> & {
     topCallsigns?: { callsign: string; seconds: number }[];
     biggestCrew?: { count: number; artccId: string; matchedArtccPeak: boolean };
@@ -56,6 +57,9 @@ function Projection(props: { data: Shared }) {
   return (
     <article class="uw-projection">
       <div class="uw-eyebrow">vNAS Unwrapped · {props.data.year}</div>
+      <Show when={yearToDate(props.data.year, props.data.cutoff)}>
+        {(asOf) => <p class="mb-3">Year to date · Through {asOf()}</p>}
+      </Show>
       <h2>My year on position</h2>
       <dl class="uw-rows">
         <For each={fields()} fallback={<p>No selected stats are available for this edition.</p>}>
@@ -301,8 +305,8 @@ function Editor(props: { year: number }) {
   return (
     <div class="uw-editor">
       <p>
-        Anyone with this link can see and forward the fields you select. Corrections to the report
-        can change these numbers. Your name, CID and shift times stay private.
+        Anyone with this link can see and forward the fields you select. The link always shows the
+        latest published numbers for {props.year}. Your name, CID and shift times stay private.
       </p>
       <Show
         when={active() !== undefined}

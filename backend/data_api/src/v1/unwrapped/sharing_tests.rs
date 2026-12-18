@@ -82,7 +82,9 @@ async fn fixture() -> anyhow::Result<PgPool> {
             WITH r AS (
                 INSERT INTO unwrapped.reports
                     (year,start_time,cutoff,latest_observation,calculation_version,schema_version,quality,position_artcc_map,validated_at)
-                SELECT 9002,'9002-01-01 00:00Z','9003-01-01 00:00Z','9003-01-01 00:00Z',v,3,'{}','{}',now()
+                SELECT 9002,'9002-01-01 00:00Z',
+                    CASE WHEN v='original' THEN '9002-12-16 12:00Z'::timestamptz ELSE '9003-01-01 00:00Z' END,
+                    '9003-01-01 00:00Z',v,3,'{}','{}',now()
                 FROM (VALUES ('original'),('correction')) tags(v)
                 RETURNING report_id,year,validated_at,calculation_version
             ), c AS (
@@ -143,7 +145,7 @@ async fn share_lifecycle_follows_publication_and_limits_disclosure() -> anyhow::
     .await;
     assert_eq!(
         preview,
-        json!({"year":9002,"stats":{"biggestCrew":{"artccId":"ZOA","count":6,"matchedArtccPeak":true},
+        json!({"year":9002,"cutoff":"9002-12-16T12:00:00Z","stats":{"biggestCrew":{"artccId":"ZOA","count":6,"matchedArtccPeak":true},
         "topCallsigns":[{"callsign":"OAK_CTR","seconds":100.0}],"timePercentile":71}})
     );
     let created = send(
@@ -214,7 +216,7 @@ async fn share_lifecycle_follows_publication_and_limits_disclosure() -> anyhow::
     .await;
     assert_eq!(
         get(&app, path, None, StatusCode::OK).await,
-        json!({"year":9002,"stats":{"totalSeconds":7200}})
+        json!({"year":9002,"cutoff":"9002-12-16T12:00:00Z","stats":{"totalSeconds":7200}})
     );
     let replacement = send(
         &app,
@@ -237,7 +239,7 @@ async fn share_lifecycle_follows_publication_and_limits_disclosure() -> anyhow::
         WHERE p.year=9002 AND r.year=p.year AND r.calculation_version='correction'").execute(&pool).await?;
     assert_eq!(
         get(&app, path2, None, StatusCode::OK).await,
-        json!({"year":9002,"stats":{"totalSeconds":3600}})
+        json!({"year":9002,"cutoff":"9003-01-01T00:00:00Z","stats":{"totalSeconds":3600}})
     );
     sqlx::query("UPDATE unwrapped.share_links SET expires_at=now() WHERE year=9002 AND cid=42 AND revoked_at IS NULL").execute(&pool).await?;
     assert_eq!(wrong, get(&app, path2, None, StatusCode::NOT_FOUND).await);

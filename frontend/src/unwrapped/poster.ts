@@ -121,6 +121,7 @@ export async function makePoster(card: Summary): Promise<Blob> {
   text(`UNWRAPPED  /  ${card.year}`, 113, 108, 39, accent, 600, true);
   text(card.subject, 72, 320, 147, pale, 550);
   if (card.preview) text("PREVIEW", 80, 393, 35, "#95d7ff", 500, true);
+  else if (card.asOf) text(`YTD · ${card.asOf.toUpperCase()}`, 80, 393, 32, "#95d7ff", 550, true);
   text(card.headline[1], 70, 605, 148, accent, 934);
   text(card.headline[0], 80, 684, 46, pale, 915);
   for (const [i, [label, value]] of card.details.entries()) {

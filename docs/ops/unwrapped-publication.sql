@@ -32,8 +32,7 @@ BEGIN
 
     SELECT * INTO STRICT candidate FROM unwrapped.reports
     WHERE year = req.year AND report_id = req.target FOR UPDATE;
-    IF candidate.cutoff <> make_timestamptz(req.year + 1, 1, 1, 0, 0, 0, 'UTC')
-       OR candidate.schema_version <> 3
+    IF candidate.schema_version <> 3
        OR NOT EXISTS (SELECT FROM unwrapped.network_stats WHERE report_id = req.target)
        OR NOT EXISTS (SELECT FROM unwrapped.artcc_stats WHERE report_id = req.target)
        OR NOT EXISTS (SELECT FROM unwrapped.controller_stats WHERE report_id = req.target)
@@ -42,6 +41,10 @@ BEGIN
         RAISE EXCEPTION 'Report % is incomplete or incompatible', req.target;
     END IF;
     IF req.action = 'publish' THEN
+        IF EXISTS (SELECT FROM unwrapped.reports
+                   WHERE report_id = current_id AND cutoff > candidate.cutoff) THEN
+            RAISE EXCEPTION 'Cannot publish an older cutoff. Use restore for an intentional rollback';
+        END IF;
         IF candidate.validated_at IS NOT NULL OR candidate.calculation_version <> '1.6' THEN
             RAISE EXCEPTION 'Publish requires an unvalidated calculation 1.6 report';
         END IF;

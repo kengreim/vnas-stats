@@ -162,5 +162,6 @@ pub struct CreatedLink {
 #[derive(Serialize)]
 pub struct SharedRecap {
     pub year: i32,
+    pub cutoff: DateTime<Utc>,
     pub stats: std::collections::BTreeMap<Field, Value>,
 }

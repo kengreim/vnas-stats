@@ -2,17 +2,17 @@
 
 For production, follow the [deployment and publication runbook](../../docs/unwrapped-production.md).
 
-Run the batch from `backend/` against a migrated database. It saves a **new, unpublished** report in PostgreSQL. Only the datafeed processor applies shared SQLx migrations on startup. No feed worker needs to be running during report generation. Keep development snapshots isolated from live workers.
+Run the batch from `backend/` against a migrated database. By default it saves a **new, unpublished** report in PostgreSQL. Add `--publish` to validate and advance the live edition, including before year-end. Only the datafeed processor applies shared SQLx migrations on startup. No feed worker needs to be running during report generation. Keep development snapshots isolated from live workers.
 
 ## Standalone Coolify application
 
 Use `/backend` as the build context with [Unwrapped.Dockerfile](../Unwrapped.Dockerfile). Supply `VNAS_STATS__POSTGRES__CONNECTION_STRING` at runtime. The container stays idle between jobs. Run this command in the application's terminal or scheduled task after the processor has migrated the database.
 
 ```sh
-/usr/local/bin/unwrapped_processor --year 2026
+/usr/local/bin/unwrapped_processor --year 2026 --publish
 ```
 
-See the [Coolify setup](../../docs/unwrapped-production.md#configure-the-standalone-generator) and [scheduling instructions](../../docs/unwrapped-production.md#run-or-schedule-generation). Publication is separate.
+See the [Coolify setup](../../docs/unwrapped-production.md#configure-the-standalone-generator) and [scheduling instructions](../../docs/unwrapped-production.md#run-or-schedule-generation). Omit `--publish` for a private rehearsal.
 
 ## Run against the development snapshot
 
@@ -65,7 +65,9 @@ Both vNAS and ARTCC rows include two measures of time staffed. `staffingCoverage
 
 Inspect the quality counts before review. A missing mapping retains time in personal and network totals. Overlaps on the same assignment count once. Conflicting simultaneous assignments abort the batch. The report stores the position mapping used for this run. The generator currently uses calculation version 1.6 and payload schema version 3. Version these independently when rules or payloads change.
 
-Generation reads a repeatable snapshot and commits all results together. Repeating a run creates a separate candidate. Only a full year can have a validation timestamp. Publication requires a matching year, ID and validation timestamp, and is outside the generator.
+Generation reads a repeatable snapshot and commits all results together. A private run creates a separate candidate. With `--publish`, the generator locks publication writes, skips cutoffs at or before the live cutoff, and checks the stored row counts before validating and switching the publication in the same transaction. Readers keep access to the previous version throughout. A failed run leaves the current version intact.
+
+Keep the same scheduled command through January 1. Once both the database clock and feed pass the UTC boundary, the next run publishes the complete year. Later scheduled runs cannot replace it. Existing links follow the selected report. Use the [operator procedure](../../docs/unwrapped-production.md#7-correct-or-roll-back) for same-cutoff corrections or intentional rollbacks.
 
 ## Reading schema 3
 

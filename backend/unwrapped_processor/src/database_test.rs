@@ -47,6 +47,7 @@ async fn snapshot_to_stored_preview() -> Result<()> {
         Options {
             year: 2026,
             cutoff: None,
+            publish: false,
         },
         cutoff,
         cutoff,
@@ -59,6 +60,7 @@ async fn snapshot_to_stored_preview() -> Result<()> {
         Options {
             year: 2026,
             cutoff: None,
+            publish: false,
         },
         boundary,
         boundary,
@@ -71,6 +73,7 @@ async fn snapshot_to_stored_preview() -> Result<()> {
         Options {
             year: 2026,
             cutoff: None,
+            publish: false,
         },
         february,
         february,
@@ -165,14 +168,14 @@ async fn snapshot_to_stored_preview() -> Result<()> {
     );
     assert_eq!(quality["atisRows"], 2);
     assert_eq!(quality["observerRows"], 1);
-    let err = sqlx::query("UPDATE unwrapped.reports SET validated_at=now() WHERE report_id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .unwrap_err();
+    // An unvalidated report must still be ineligible for publication.
+    let err = sqlx::query(
+        "INSERT INTO unwrapped.publications VALUES (2026,$1,now())
+         ON CONFLICT (year) DO UPDATE SET report_id=EXCLUDED.report_id, validated_at=EXCLUDED.validated_at",
+    ).bind(id).execute(&mut *tx).await.unwrap_err();
     assert_eq!(
         err.as_database_error().and_then(|e| e.code()).as_deref(),
-        Some("23514")
+        Some("23503")
     );
     tx.rollback().await?;
     Ok(())
@@ -231,27 +234,44 @@ async fn publish_browser_edition() -> Result<()> {
     )
     .execute(&mut *tx)
     .await?;
+    // Run two daily releases and the final edition. Simulate the processor
+    // catching up just after midnight, then retry old and duplicate cutoffs.
     let end = "2028-01-01T00:00:00Z".parse()?;
-    let window = Window::new(
-        Options {
-            year: 2027,
-            cutoff: None,
-        },
-        end,
-        end,
-    )?;
-    let rows = db::load(&mut tx, &window).await?;
-    let report = db::build(&mut tx, &window, rows).await?;
-    let id = db::save(&mut tx, &window, &report).await?;
-    sqlx::query(
-        "WITH validated AS (
-            UPDATE unwrapped.reports SET validated_at=now() WHERE report_id=$1
-            RETURNING year, report_id, validated_at
-         ) INSERT INTO unwrapped.publications SELECT * FROM validated",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
+    let mut previous = None;
+    for (latest, advance) in [
+        ("2027-12-15T00:00:00Z", true),
+        ("2027-12-16T00:00:00Z", true),
+        ("2027-12-16T00:00:00Z", false),
+        ("2027-12-14T00:00:00Z", false),
+        ("2028-01-01T00:01:00Z", true),
+        ("2028-01-02T00:00:00Z", false),
+        ("2027-12-31T23:59:59Z", false),
+    ] {
+        let window = Window::new(
+            Options {
+                year: 2027,
+                cutoff: None,
+                publish: true,
+            },
+            latest.parse()?,
+            end,
+        )?;
+        assert_eq!(db::advances(&mut tx, &window).await?, advance);
+        if advance {
+            let rows = db::load(&mut tx, &window).await?;
+            let report = db::build(&mut tx, &window, rows).await?;
+            let id = db::save(&mut tx, &window, &report).await?;
+            db::publish(&mut tx, id, &report).await?;
+            previous = Some((id, window.cutoff));
+        }
+        let live = sqlx::query_as(
+            "SELECT report_id,cutoff FROM unwrapped.publications
+             JOIN unwrapped.reports USING(year,report_id,validated_at) WHERE year=2027",
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        assert_eq!(live, previous);
+    }
     tx.commit().await?;
     Ok(())
 }

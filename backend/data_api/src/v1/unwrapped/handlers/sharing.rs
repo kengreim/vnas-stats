@@ -12,7 +12,7 @@ use axum::{
     http::StatusCode,
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use rand::{RngCore, rngs::OsRng};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -29,11 +29,12 @@ fn validate(fields: &Fields) -> Result<(), Error> {
 
 // Project nested items explicitly so newly added private metadata cannot
 // appear on previously issued links, even after a report correction.
-fn project(year: i32, stats: &Value, fields: &Fields) -> SharedRecap {
+fn project(year: i32, cutoff: DateTime<Utc>, stats: &Value, fields: &Fields) -> SharedRecap {
     let activity = &stats["activity"];
     let comparisons = &stats["comparisons"];
     let mut result = SharedRecap {
         year,
+        cutoff,
         stats: Default::default(),
     };
     for &field in fields {
@@ -105,7 +106,12 @@ pub async fn preview(
     let stats = reports::controller(&db.pool, report.report_id, cid)
         .await?
         .ok_or_else(|| missing("no eligible controlling time for this year"))?;
-    Ok(Json(project(year, &stats, &selection.fields)))
+    Ok(Json(project(
+        year,
+        report.cutoff,
+        &stats,
+        &selection.fields,
+    )))
 }
 
 pub async fn create(
@@ -169,8 +175,8 @@ pub async fn read(
     Path((year, token)): Path<(i32, String)>,
 ) -> Result<Json<SharedRecap>, Error> {
     let hash = Sha256::digest(token.as_bytes());
-    let (fields, stats) = sharing::resolve(&db.pool, year, &hash)
+    let (fields, stats, cutoff) = sharing::resolve(&db.pool, year, &hash)
         .await?
         .ok_or_else(|| missing("share unavailable"))?;
-    Ok(Json(project(year, &stats, &fields)))
+    Ok(Json(project(year, cutoff, &stats, &fields)))
 }

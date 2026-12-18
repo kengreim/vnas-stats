@@ -86,11 +86,12 @@ export const Privacy = () => {
           </p>
           <p>
             Copying or saving a recap image happens in your browser. Creating a public link lets
-            anyone with that link view and forward the selected statistics. The link does not
-            include your name, CID or exact shift times. People who know your activity may still
-            recognize you. We store your selections and a hash of the link token. You can edit,
-            replace or revoke a link from your recap. Revoking a link prevents future visits but
-            cannot remove copies that others saved.
+            anyone with that link view and forward the selected statistics. Those statistics update
+            whenever a new report is published for the year. The link does not include your name,
+            CID or exact shift times. People who know your activity may still recognize you. We
+            store your selections and a hash of the link token. You can edit, replace or revoke a
+            link from your recap. Revoking a link prevents future visits but cannot remove copies
+            that others saved.
           </p>
           <h3 id="5-data-retention">5. Data Retention</h3>
           <p>

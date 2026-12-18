@@ -6,18 +6,27 @@ use std::time::Instant;
 mod db;
 mod edition;
 
-const USAGE: &str = "unwrapped_processor --year YYYY [--cutoff RFC3339]";
+const USAGE: &str = "unwrapped_processor --year YYYY [--cutoff RFC3339] [--publish]
+Without --publish the report remains private. --publish advances the live year
+only when its cutoff moves forward, up to January 1 of the following year (UTC).";
 
 #[derive(Debug)]
 struct Options {
     year: i32,
     cutoff: Option<DateTime<Utc>>,
+    publish: bool,
 }
 
 impl Options {
     fn parse(mut args: impl Iterator<Item = String>) -> Result<Self> {
         let (mut year, mut cutoff) = (None, None);
+        let mut publish = false;
         while let Some(flag) = args.next() {
+            if flag == "--publish" {
+                ensure!(!publish, "Duplicate --publish. {USAGE}");
+                publish = true;
+                continue;
+            }
             let value = args
                 .next()
                 .with_context(|| format!("Missing value for {flag}. {USAGE}"))?;
@@ -40,7 +49,11 @@ impl Options {
             (2026..=9998).contains(&year),
             "Expected a year from 2026 to 9998"
         );
-        Ok(Self { year, cutoff })
+        Ok(Self {
+            year,
+            cutoff,
+            publish,
+        })
     }
 }
 
@@ -86,12 +99,23 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-async fn generate(pool: &PgPool, options: Options) -> Result<uuid::Uuid> {
+async fn generate(pool: &PgPool, options: Options) -> Result<()> {
+    let publish = options.publish;
     let began = Instant::now();
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *tx)
         .await?;
+    if publish {
+        // Take the same writer lock as the operator script before acquiring a
+        // snapshot. Readers can continue to serve the previous publication.
+        sqlx::query("LOCK TABLE unwrapped.publications IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+            .execute(&mut *tx)
+            .await
+            .context(
+                "Cannot lock publications. Check for another publisher and table privileges",
+            )?;
+    }
     let (latest, now): (Option<DateTime<Utc>>, DateTime<Utc>) = sqlx::query_as(
         "SELECT max(observed_at), transaction_timestamp() FROM session_activity_stats",
     )
@@ -102,19 +126,29 @@ async fn generate(pool: &PgPool, options: Options) -> Result<uuid::Uuid> {
         latest.context("No processed feed observations")?,
         now,
     )?;
+    if publish && !db::advances(&mut tx, &window).await? {
+        tx.rollback().await?;
+        return Ok(());
+    }
     let sessions = db::load(&mut tx, &window).await?;
     let report = db::build(&mut tx, &window, sessions).await?;
     let id = db::save(&mut tx, &window, &report).await?;
+    if publish {
+        db::publish(&mut tx, id, &report).await?;
+    }
     tx.commit().await?;
     let network = &report.network.stats;
     println!(
-        "{} {} report {id} (unpublished)",
+        "{} {} report {id} ({})",
         window.start.year(),
         if window.complete {
             "full-year"
+        } else if publish {
+            "year-to-date"
         } else {
             "preview"
-        }
+        },
+        if publish { "published" } else { "unpublished" }
     );
     println!("{} to {} (exclusive)", window.start, window.cutoff);
     println!(
@@ -136,7 +170,7 @@ async fn generate(pool: &PgPool, options: Options) -> Result<uuid::Uuid> {
         serde_json::to_string(&report.quality)?
     );
     println!("Completed in {:.2?}", began.elapsed());
-    Ok(id)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -152,9 +186,19 @@ mod tests {
             "--year 2026 --year 2027",
             "--year 2026 --cutoff tomorrow",
             "--unknown 2026",
+            "--year 2026 --publish --publish",
+            "--publish --year 2026 false",
         ] {
             assert!(Options::parse(line.split_whitespace().map(String::from)).is_err());
         }
+    }
+
+    #[test]
+    fn publishing_is_explicit() {
+        let parse = |s: &str| Options::parse(s.split_whitespace().map(String::from)).unwrap();
+        assert!(!parse("--year 2026").publish);
+        assert!(parse("--year 2026 --publish").publish);
+        assert!(parse("--publish --year 2026 --cutoff 2026-12-01T00:00:00Z").publish);
     }
 
     #[test]
@@ -166,6 +210,7 @@ mod tests {
         let opts = || Options {
             year: 2028,
             cutoff: None,
+            publish: false,
         };
         let args = Options::parse(
             ["--year", "2028", "--cutoff", "2028-01-31T16:00:00-08:00"]

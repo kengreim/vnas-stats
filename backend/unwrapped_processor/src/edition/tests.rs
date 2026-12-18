@@ -169,7 +169,15 @@ fn year_report(rows: Vec<Session>) -> Result<Report> {
         .first()
         .map_or(2026, |s| chrono::Datelike::year(&s.start));
     let end = format!("{}-01-01T00:00:00Z", year + 1).parse()?;
-    let window = crate::Window::new(crate::Options { year, cutoff: None }, end, end)?;
+    let window = crate::Window::new(
+        crate::Options {
+            year,
+            cutoff: None,
+            publish: false,
+        },
+        end,
+        end,
+    )?;
     calculate(rows, &window)
 }
 
@@ -192,6 +200,7 @@ fn center_coverage_counts_elapsed_time_across_artccs_including_quiet_edges() {
         crate::Options {
             year: 2026,
             cutoff: None,
+            publish: false,
         },
         end,
         end,
@@ -348,6 +357,7 @@ fn partial_hour_profiles_and_peak_charts_are_clipped_and_include_a_baseline() {
         crate::Options {
             year: 2026,
             cutoff: None,
+            publish: false,
         },
         end,
         end,

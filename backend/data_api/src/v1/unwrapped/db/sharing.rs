@@ -1,5 +1,6 @@
 use super::super::models::{CreateLink, Fields, Link};
 use crate::v1::db::queries::QueryError;
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::{PgExecutor, types::Json};
 use uuid::Uuid;
@@ -96,10 +97,11 @@ pub async fn resolve(
     db: impl PgExecutor<'_>,
     year: i32,
     hash: &[u8],
-) -> Result<Option<(Json<Fields>, Value)>, QueryError> {
+) -> Result<Option<(Json<Fields>, Value, DateTime<Utc>)>, QueryError> {
     Ok(sqlx::query_as(
-        "SELECT l.visibility_settings, c.payload FROM unwrapped.share_links l
+        "SELECT l.visibility_settings, c.payload, r.cutoff FROM unwrapped.share_links l
          JOIN unwrapped.publications p ON p.year=l.year
+         JOIN unwrapped.reports r ON r.report_id=p.report_id
          JOIN unwrapped.controller_stats c ON c.report_id=p.report_id AND c.cid=l.cid
          WHERE l.year=$1 AND l.token_hash=$2 AND l.revoked_at IS NULL
            AND (l.expires_at IS NULL OR l.expires_at > now())",

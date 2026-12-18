@@ -138,7 +138,9 @@ test("no publication or suppressed data produces no export", async ({ page }) =>
   await expect(page.getByText("Copy image")).toHaveCount(0);
 });
 
-test("partial reports are marked and still downloadable without a clipboard", async ({ page }) => {
+test("published YTD reports show UTC cutoff and allow links and PNGs without a clipboard", async ({
+  page,
+}) => {
   await page.addInitScript(() =>
     Object.defineProperty(navigator, "clipboard", { value: undefined }),
   );
@@ -149,7 +151,12 @@ test("partial reports are marked and still downloadable without a clipboard", as
     }),
   );
   await page.goto("/unwrapped/2026");
-  await expect(page.getByRole("img", { name: /vNAS Unwrapped 2026 \(preview\)/ })).toBeVisible();
+  await expect(page.locator(".uw-story time").first()).toHaveText("Dec 16, 12:00 UTC");
+  await expect(page.locator(".uw-export img")).toHaveAttribute(
+    "alt",
+    /Year to date · Through Dec 16, 12:00 UTC/,
+  );
+  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Save PNG" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy image" })).toHaveCount(0);
 });

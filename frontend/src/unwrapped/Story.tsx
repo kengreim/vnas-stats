@@ -139,7 +139,7 @@ export function StoryView(props: ParentProps<{ story: Story }>) {
   const last = chapters.length - 1;
   const current = () => extra() ?? chapters[index()];
   const year = chapters[0].image.year;
-  const preview = chapters[0].image.preview;
+  const { preview, asOf } = chapters[0].image;
   const lead = personal
     ? story.groups[0]?.rows
         .filter((r) => r.label === "Time on position" || r.label === "Active days")
@@ -232,6 +232,11 @@ export function StoryView(props: ParentProps<{ story: Story }>) {
           {year} Unwrapped {preview && " · Preview"}
           <Show when={scrolling()}> · {chapter.label}</Show>
         </div>
+        <Show when={asOf && chapter === chapters[0]}>
+          <p class="mb-3 text-sm font-semibold text-emerald-800">
+            Year to date · Through <time datetime={story.cutoff}>{asOf}</time> · Updated daily
+          </p>
+        </Show>
         <Show when={chapter === chapters[0] || !scrolling()} fallback={<h2>{chapter.title}</h2>}>
           <h1>{chapter.title}</h1>
         </Show>

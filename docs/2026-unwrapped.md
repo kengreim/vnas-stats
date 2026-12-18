@@ -17,8 +17,8 @@ Use the **year** to identify the edition people open and a **report ID** to iden
 ### Generating and publishing an edition
 
 1. Run the [Rust report generator](../backend/unwrapped_processor/README.md) with `unwrapped_processor --year 2027`. Use the same command for December rehearsals and the final run in January 2028. Set an optional `--cutoff` for a repeatable preview. Compute the year boundaries from January 1 UTC of consecutive years, including February 29 automatically.
-2. End the report at the earliest of the next year boundary, the requested cutoff, now and the latest processed feed timestamp. Reject an empty window. Store the actual cutoff and mark partial reports as previews. Only a complete window is eligible for final publication, subject to the coverage checks below.
-3. Read the source data once per batch from a consistent snapshot. Compute all three views and their percentiles, write a new report to PostgreSQL and exit. Generation never changes what the public sees.
+2. End the report at the earliest of the next year boundary, the requested cutoff, now and the latest processed feed timestamp. Reject an empty window. Store the actual cutoff. Published partial reports are year-to-date until the full UTC window is available.
+3. Read the source data once per batch from a consistent snapshot. Compute all three views and their percentiles, write a new report to PostgreSQL and exit. The default run remains private. Schedule `unwrapped_processor --year 2026 --publish` for daily advances through the full year.
 4. After validation, publish by switching one year's report ID in a single transaction. This promotes controller, ARTCC and network results together. Corrections follow the same process. Roll back by pointing that year at its previous approved report. Keep published revisions and retire unused previews separately.
 
 ### Database layout
@@ -28,7 +28,7 @@ Use one set of tables for every year. Keep lookup keys and report metadata in co
 | Proposed table | Key | Contents |
 | --- | --- | --- |
 | `unwrapped.reports` | `report_id` | Year, UTC start and cutoff, generation time, completion and validation state, calculation version, payload schema version, mapping snapshot reference and coverage notes |
-| `unwrapped.publications` | `year` | One selected report ID per published year. The year, report ID and validation timestamp must match a validated full-year report. |
+| `unwrapped.publications` | `year` | One selected report ID per published year. The year, report ID and validation timestamp must match a validated year-to-date or full-year report. |
 | `unwrapped.controller_stats` | `report_id, cid` | Personal totals, network percentiles and shared moments |
 | `unwrapped.controller_artcc_stats` | `report_id, cid, artcc_id` | Contributions and percentiles within each ARTCC worked |
 | `unwrapped.artcc_stats` | `report_id, artcc_id` | ARTCC statistics, comparisons and display name for that edition |
@@ -139,7 +139,7 @@ The [image renderer](../frontend/src/unwrapped/poster.ts) uses original artwork 
 
 Each [story chapter](../frontend/src/unwrapped/stories.ts) and explicitly selected comparison has a [share card](../frontend/src/unwrapped/ShareCard.tsx). Its preview uses the same 1080 × 1350 PNG as **Copy image**, **Save PNG** and the native share sheet where supported. Paste directly into chat with Ctrl+V or Cmd+V. A download and selectable text remain available when clipboard access is blocked.
 
-Render in the browser from the [approved summary fields](../frontend/src/unwrapped/summary.ts). Keep names, CIDs, shift times, private links and account controls out of the image and filename. Mark partial and development editions as previews. Copying, saving or sharing a file never creates a public link. A pasted image remains a snapshot even if the report changes or the owner revokes a link.
+Render in the browser from the [approved summary fields](../frontend/src/unwrapped/summary.ts). Keep names, CIDs, shift times, private links and account controls out of the image and filename. Mark unpublished development editions as previews. Show the public UTC cutoff on published year-to-date images. Copying, saving or sharing a file never creates a public link. A pasted image remains a snapshot even if the report changes or the owner revokes a link.
 
 ### Personal share links
 
@@ -219,7 +219,7 @@ Leave out authentication sessions, secrets, queued messages and the compressed p
 
 ## Delivery plan
 
-**Proposed release — early January 2027.** Use December for a private rehearsal with a clearly labeled cutoff. Publish the full year once the processor has passed midnight UTC on January 1 and the checks below pass.
+**December 2026 launch.** Publish the year-to-date report daily and use the same command to finalize it after the processor passes January 1, 2027 at 00:00 UTC.
 
 | Order | Work | Ready when |
 | --- | --- | --- |
@@ -277,7 +277,7 @@ Use these authenticated operations under `/v1/unwrapped/{year}`. The CID comes o
 | `PATCH /me/shares/{id}` | Update the approved fields for an active link. |
 | `DELETE /me/shares/{id}` | Revoke the link. |
 
-Preview, create and edit accept a nonempty `fields` array. An edit replaces the entire selection. Creation additionally accepts `replaceId` and a future `expiresAt` in RFC 3339 format. Omit both for a first link with no expiry.
+Shared previews and recipient responses include the report year, its public UTC cutoff and only the selected statistics. Preview, create and edit accept a nonempty `fields` array. An edit replaces the entire selection. Creation additionally accepts `replaceId` and a future `expiresAt` in RFC 3339 format. Omit both for a first link with no expiry.
 
 ```json
 {

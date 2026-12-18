@@ -2,14 +2,15 @@
 
 Use this runbook for the existing vNAS Stats installation. It assumes the main site is `https://vnas-stats.com`, Coolify serves the API at `https://api.vnas-stats.com`, and the collector already writes to PostgreSQL. Confirm those hosts against your live configuration, especially if the canonical site uses `www`. Run shell commands from the repository root in Bash unless indicated otherwise.
 
-**For the 2026 launch, deploy the code ahead of time and publish the report after 00:00 UTC on January 1, 2027.** Wait for the processor to cross the boundary and check for a backlog. The database only accepts complete years for publication. Running the batch daily in December creates private candidates. A public, daily year-to-date launch still requires a change to the publication rules.
+**Launch in December with live year-to-date reports.** Deploy the processor migration, API, frontend and standalone generator. Run `/usr/local/bin/unwrapped_processor --year 2026 --publish` in the generator application and schedule that same command daily. Each successful advance updates the public vNAS and ARTCC reviews, private controller reviews and existing share links together. No redeploy is needed for data updates.
 
 | When | Operator action | What visitors see |
 | --- | --- | --- |
 | Before launch | [Prepare the release](#1-prepare-the-release) and [update the database and API](#2-update-the-database-and-api-in-coolify) | Existing rankings continue to work. The new API returns an empty year list on first install. |
 | Before or at launch | [Deploy the full frontend](#3-deploy-the-full-frontend) | The navigation includes Unwrapped. Until first publication the page says the first year hasn’t been published yet. |
-| After year-end | [Generate and review](#4-generate-and-review-the-report) | The current publication stays live while you review the candidate. |
-| At launch | [Publish and verify](#5-publish-and-verify), then [enable sharing](#6-enable-public-links) if desired | The three reviews go live together. Existing pages may need a reload. |
+| Daily from launch | [Generate and review](#4-generate-and-review-the-report) | The current publication stays live until a newer report passes validation. |
+| At launch | [Publish and verify](#5-publish-and-verify), then [enable sharing](#6-enable-public-links) if desired | Each YTD review shows the UTC cutoff. Reload existing pages to get the latest edition. |
+| January 1, 2027 UTC | Confirm the full-year cutoff and disable the schedule | The YTD label disappears. URLs keep working. |
 | If anything goes wrong | [Restore or withdraw](#7-correct-or-roll-back) | The previous report returns, or the affected year becomes unavailable. |
 
 If you want to keep the feature out of navigation until launch, stage the frontend build and release it immediately after publication. Publication itself makes the public API data accessible.
@@ -63,12 +64,12 @@ Use the existing services and [Dockerfile build settings](https://coolify.io/doc
 
 1. **One-time transition on the existing database** — Deploy the new fetcher and ARTCC updater first. Verify they can connect and the fetcher is collecting. Their older binaries check embedded migration lists at startup and can fail after the database advances. Avoid duplicate collectors. For a fresh installation, start with the processor to create the schema.
 2. Redeploy the [datafeed processor](../backend/datafeed_processor/src/main.rs) with migration privileges. Keep the fetcher running during this restart. Confirm the processor starts and drains the queue. If migration fails, resolve the error before starting dependent services.
-3. Check the [report](../backend/shared/migrations/20261216000000_create_unwrapped.sql) and [share-link](../backend/shared/migrations/20261216010000_create_unwrapped_share_links.sql) migrations. Both versions must return `success = t`. Use the embedded migrator to keep SQLx history consistent.
+3. Check the [report](../backend/shared/migrations/20261216000000_create_unwrapped.sql), [share-link](../backend/shared/migrations/20261216010000_create_unwrapped_share_links.sql) and [year-to-date](../backend/shared/migrations/20261218000000_publish_unwrapped_ytd.sql) migrations. All three versions must return `success = t`. Use the embedded migrator to keep SQLx history consistent.
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
 SELECT version, success FROM _sqlx_migrations
-WHERE version IN (20261216000000, 20261216010000) ORDER BY version;
+WHERE version IN (20261216000000, 20261216010000, 20261218000000) ORDER BY version;
 SELECT year, report_id, validated_at FROM unwrapped.publications ORDER BY year DESC;
 SELECT count(*) AS queued, min(created_at) AS oldest_queued FROM datafeed_queue;
 SQL
@@ -80,7 +81,21 @@ For later schema changes, rebuild the processor with the updated `backend/shared
 
 Create a separate Dockerfile application in Coolify using the same Git revision and private database network. Use base directory `/backend` and Dockerfile location `Unwrapped.Dockerfile`. Keep the default start command and a single running instance. There is no public domain, port mapping, HTTP health check or persistent volume. The image runs `sleep infinity` as an unprivileged user under Tini. Starting the container makes no database connection.
 
-Set only the runtime secret `VNAS_STATS__POSTGRES__CONNECTION_STRING` to the database URI reachable from this container. The generator needs schema usage, reads of `session_activity_stats`, `controller_sessions`, `callsign_sessions`, `facilities` and `facility_positions`, inserts into `unwrapped.reports` and its four statistics tables, and permission to read the returned `report_id` column on `unwrapped.reports`. It needs no migration, publication or share-link privileges.
+Set the runtime secret `VNAS_STATS__POSTGRES__CONNECTION_STRING` to the private database URI reachable from this container. Give the publishing job its own database role. For example, run the following as the table owner, replacing `unwrapped_job` with the existing role name. The first group allows private generation. The second enables the checks and atomic publication for `--publish`. Do not grant the publication writes to the API.
+
+```sql
+GRANT USAGE ON SCHEMA public, unwrapped TO unwrapped_job;
+GRANT SELECT ON session_activity_stats, controller_sessions, callsign_sessions,
+    facilities, facility_positions TO unwrapped_job;
+GRANT INSERT ON unwrapped.reports, unwrapped.network_stats, unwrapped.artcc_stats,
+    unwrapped.controller_stats, unwrapped.controller_artcc_stats TO unwrapped_job;
+GRANT SELECT (report_id) ON unwrapped.reports TO unwrapped_job;
+
+GRANT SELECT ON unwrapped.reports, unwrapped.network_stats, unwrapped.artcc_stats,
+    unwrapped.controller_stats, unwrapped.controller_artcc_stats TO unwrapped_job;
+GRANT UPDATE (validated_at) ON unwrapped.reports TO unwrapped_job;
+GRANT SELECT, INSERT, UPDATE ON unwrapped.publications TO unwrapped_job;
+```
 
 Deploy and check `/usr/local/bin/unwrapped_processor --help` in the Coolify terminal. This checks the executable. [Step 4](#4-generate-and-review-the-report) verifies database access and scheduling.
 
@@ -140,7 +155,7 @@ Open the production hostname directly and reload `/unwrapped/2026`. Check the ho
 
 ### Check feed completeness
 
-For the final run, confirm the database clock and the latest processed observation have reached `2027-01-01 00:00:00+00`. Check that older messages have drained and that the feed is healthy across midnight. An open controller session counts only through its last observation. Give active sessions time to receive a post-midnight update.
+Before launching in December, check that the queue drains, recent enqueues and processing continue, and the latest observation is plausible. The pre-year-end queue count below includes all pending messages during December. For the final run, confirm the database clock and the latest processed observation have reached `2027-01-01 00:00:00+00`. Check that older messages have drained and that the feed is healthy across midnight. An open controller session counts only through its last observation. Give active sessions time to receive a post-midnight update.
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
@@ -153,7 +168,7 @@ FROM datafeed_messages;
 SQL
 ```
 
-For a coverage review, run the following query against the retained message history, preferably on a recent copy if the table is large. It includes the year boundaries so missing time at either end is visible. Investigate unexpected gaps with collection logs or backups. The `observed_at` values can stay unchanged for hours while collection continues. A gap between distinct observations alone is inconclusive.
+For a coverage review during the year, replace the upper boundary below with the actual report cutoff to exclude future time. Run the query against the retained message history, preferably on a recent copy if the table is large. It includes the year boundaries so missing time at either end is visible. Investigate unexpected gaps with collection logs or backups. The `observed_at` values can stay unchanged for hours while collection continues. A gap between distinct observations alone is inconclusive.
 
 ```sql
 WITH events(t) AS (
@@ -170,39 +185,47 @@ WHERE previous IS NOT NULL ORDER BY gap DESC LIMIT 10;
 
 ### Run or schedule generation
 
+For a private rehearsal, run `/usr/local/bin/unwrapped_processor --year 2026` in the terminal and [review the candidate](#review-one-report). You can use `--cutoff 2026-12-15T00:00:00Z` for a fixed upper bound. Leave the cutoff off the scheduled task. Use the following task when you are ready to publish.
+
 In the **Unwrapped generator** application, open [Scheduled Tasks](https://coolify.io/docs/applications/operations/scheduled-tasks) and add a task. To run only once, you can also execute the same command directly in the application's terminal.
 
 | Setting | Value |
 | --- | --- |
 | Name | Unwrapped 2026 |
-| Command | `/usr/local/bin/unwrapped_processor --year 2026` |
-| Frequency for daily rehearsals | `15 0 * * *` for 00:15 in the deployment server’s time zone. Confirm UTC or adjust the schedule. |
+| Command | `/usr/local/bin/unwrapped_processor --year 2026 --publish` |
+| Frequency for daily publication | `15 0 * * *` for 00:15 in the deployment server’s time zone. Confirm UTC or adjust the schedule. |
 | Container | The standalone Unwrapped application |
 
 Use **Execute now** while the container is running. Coolify executes the command inside the container, so omit `docker exec`. Inspect the exit status and output under **Recent executions**. Confirm the report UUID in the intended database. The process exits after each run while the container remains available for the next task.
 
-A successful final run prints `2026 full-year report <UUID> (unpublished)`. Save the UUID from that run. If it says `preview`, check the actual cutoff and feed progress, then run again when ready. Each run gets a fresh ID. If you see a missing table, verify the database URI, processor deployment and migration history in step 2.
+A daily run prints `2026 year-to-date report <UUID> (published)`. Record its UUID and UTC cutoff. The report ends at the earliest of the next January 1 UTC, database transaction time, the latest processed observation and any explicit cutoff. The generator reconciles controller time and peak staffing, checks the stored row counts and requires mapped activity. An error rolls back all writes. Concurrent publication attempts fail fast while readers continue to use the previous report. Investigate failures or a persistently stale cutoff and retry after the issue clears.
 
-For December rehearsals, use the same command with the current data or add `--cutoff 2026-12-15T00:00:00Z`. Prefer the [isolated development setup](../backend/unwrapped_processor/README.md) for repeated rehearsals. Avoid overlapping runs and monitor storage. Each execution creates an unpublished report. Disable the schedule after the final run. You can stop the idle generator without interrupting published reviews.
+**January 1 handoff.** Keep the same year and command. When the clock and processed feed have both reached January 1, 2027 at 00:00 UTC, the next advance prints `2026 full-year report <UUID> (published)`. Verify the cutoff, 12 completed months, and feed health across midnight. If processing lags, wait for it to catch up and use **Execute now** again. Repeated or older cutoffs print `No change` and create no duplicate report. The scheduled job cannot replace a full-year report. After verification disable the task and optionally stop the idle container.
 
-### Review one candidate
+The database retains revisions for rollback. Monitor storage. If you prefer human review of the final edition, pause automatic publishing before midnight UTC and use the private command and the manual procedure below. A correction at the same cutoff also uses that procedure.
+
+### Review one report
 
 ```bash
 YEAR=2026
-read -rp 'Candidate report UUID: ' REPORT
+read -rp 'Report UUID: ' REPORT
 psql -X -v year="$YEAR" -v target="$REPORT" -f docs/ops/unwrapped-review.sql
 ```
 
-The [read-only review](ops/unwrapped-review.sql) prints aggregate checks without names or CIDs. Save the current publication UUID, if any, for rollback. Stop and investigate missing, null or inconsistent results before publication.
+The [read-only review](ops/unwrapped-review.sql) prints aggregate checks without names or CIDs. Save the current publication UUID, if any, for rollback. Investigate missing or inconsistent data. For a live issue, pause the task and use step 7.
 
-- Verify the exact UUID, year, start, cutoff, calculation `1.6`, schema `3`, 12 completed Iron Mic months and an empty `validated_at` for a new report.
+- Verify the exact UUID, year, start, cutoff, calculation `1.6`, schema `3`, and the number of completed UTC months (11 in December, 12 for the full year). A private candidate has an empty `validated_at`. A published report has a validation timestamp and its UUID matches `current_publication`.
 - Expect matching controller counts and local row counts, zero peak difference and zero time differences to rounding precision. The ARTCC reconciliation includes unmapped time. Controllers who visited multiple ARTCCs appear in multiple local counts.
 - Review excluded, overlapping and unmapped rows, facility coverage, peak staffing and plausible hours against previous rehearsals. Check ZOA and several other ARTCCs against known activity. Reconcile selected monthly winners with the live Iron Mic history. The full-year calculation uses the entire UTC interval.
 - Review public output with the [local preview procedure](2026-unwrapped.md#local-rehearsal) on a private copy if needed. Keep preview endpoints off production. Record the review outcome, approver, commit, target UUID and previous UUID in the release log.
 
 ## 5. Publish and verify
 
-The [publication script](ops/unwrapped-publication.sql) changes live data. Run it as the release operator from the repository root. It uses a temporary table and briefly locks publication writes. It checks the expected prior ID, year, full cutoff, version and presence of all four result sets. **Running `publish` records your approval** and switches the year in one transaction. The script cannot evaluate feed quality for you.
+If the job printed `(published)`, skip to [verification](#verify-the-live-report). Use the SQL script only for a private candidate you reviewed and want to promote manually.
+
+### Manual publication
+
+The [publication script](ops/unwrapped-publication.sql) changes live data. Run it as the release operator from the repository root. It uses a temporary table and briefly locks publication writes. It checks the expected prior ID, year, cutoff, version and presence of all four result sets. **Running `publish` records your approval** and switches the year in one transaction. The script cannot evaluate feed quality for you.
 
 For the **first release of this year** use `expected=none`. If the review shows a current publication, follow the correction procedure in step 7.
 
@@ -212,6 +235,8 @@ psql -X -v action=publish -v year="${YEAR:?}" -v expected=none \
 ```
 
 Check that the command succeeded, printed the intended `current_report` and ended with `COMMIT`. On an error or lost connection, re-read the publication before retrying. The API resolves the publication on each new request. There is no restart or frontend rebuild for a data change.
+
+### Verify the live report
 
 Run the following with `curl` and `jq`. Set `REPORT` to the expected live UUID after any correction or restore.
 
@@ -234,7 +259,7 @@ Run the following with `curl` and `jq`. Set `REPORT` to the expected live UUID a
 
 Verify the site in a fresh browser session before announcing it.
 
-- Signed out, open `/unwrapped`, switch to ZOA and reload `/unwrapped/2026/artccs/ZOA` directly. Check the year, hours, calendar, peak counts, records, annual Iron Mic podium and monthly results. Check desktop scrolling and a narrow screen.
+- Signed out, open `/unwrapped`, switch to ZOA and reload `/unwrapped/2026/artccs/ZOA` directly. Check the year, hours, calendar, peak counts, records, annual Iron Mic podium and monthly results. YTD reviews, PNGs and public links should show the same reporting cutoff. Final reports should have no YTD label. Check desktop scrolling and a narrow screen.
 - Sign in at `/unwrapped/2026/me` with an eligible account. Check the return path, personal totals, comparisons and PNG download. Confirm changing the time zone leaves UTC day totals unchanged. Sign out and confirm that personal data disappears, including after refreshing another tab.
 - Watch API errors, database load, feed queue age and the live rankings through launch. Keep tokens, personal reports and screenshots of private statistics out of the release log.
 
@@ -257,7 +282,7 @@ To disable all public links, remove the variable and redeploy the API. This also
 
 ## 7. Correct or roll back
 
-Before each action, read the live UUID again. Keep the same `YEAR` and use **only the command for the intended action**. Never select a report by generation time alone.
+**Pause the scheduled task first.** Otherwise it can republish a withdrawn year or advance a restored snapshot at the next run. Before each action, read the live UUID again. Keep the same `YEAR` and use **only the command for the intended action**. Never select a report by generation time alone.
 
 ```bash
 psql -X -v year="${YEAR:?}" <<'SQL'

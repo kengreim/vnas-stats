@@ -25,6 +25,8 @@ test("published vNAS and ARTCC stories include the preview features without priv
   await page.goto("/unwrapped");
   await expect(page.getByLabel("Report year")).toHaveValue("2027");
   await expect(page.locator(".uw-jumps button")).toHaveCount(8);
+  await expect(page.locator(".uw-export img")).not.toHaveAttribute("alt", /preview|year to date/i);
+  await expect(page.getByText(/Updated daily/)).toHaveCount(0);
   await page.getByLabel("Display time zone").selectOption("America/Los_Angeles");
   await expect(page.locator(".uw-ticks span").first()).toHaveText("16 PST 17 PDT");
 

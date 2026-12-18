@@ -104,3 +104,63 @@ pub async fn save(db: &mut PgConnection, window: &Window, report: &Report) -> Re
     }
     Ok(id)
 }
+
+/// Called under the publication writer lock. Manual corrections can still
+/// replace a report at the same cutoff through the operator script.
+pub async fn advances(db: &mut PgConnection, window: &Window) -> Result<bool> {
+    let year = window.start.year();
+    let current: Option<(Uuid, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "SELECT report_id, cutoff FROM unwrapped.publications
+         JOIN unwrapped.reports USING (year, report_id, validated_at) WHERE year=$1",
+    )
+    .bind(year)
+    .fetch_optional(db)
+    .await?;
+    if let Some((id, cutoff)) = current
+        && cutoff >= window.cutoff
+    {
+        println!("{year} report {id} is already published through {cutoff}. No change.");
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// The calculation has reconciled durations and peak headcounts. Verify that
+/// all four sets of rows were written before approving this exact snapshot.
+pub async fn publish(db: &mut PgConnection, id: Uuid, report: &Report) -> Result<()> {
+    let locals: usize = report
+        .artccs
+        .values()
+        .map(|area| area.controllers.len())
+        .sum();
+    anyhow::ensure!(
+        locals > 0,
+        "Cannot publish without mapped controller activity"
+    );
+    let result = sqlx::query(
+        "WITH approved AS (
+            UPDATE unwrapped.reports SET validated_at=clock_timestamp()
+            WHERE report_id=$1 AND validated_at IS NULL
+              AND EXISTS (SELECT FROM unwrapped.network_stats WHERE report_id=$1)
+              AND (SELECT count(*) FROM unwrapped.controller_stats WHERE report_id=$1)=$2
+              AND (SELECT count(*) FROM unwrapped.artcc_stats WHERE report_id=$1)=$3
+              AND (SELECT count(*) FROM unwrapped.controller_artcc_stats WHERE report_id=$1)=$4
+            RETURNING year,report_id,validated_at
+         )
+         INSERT INTO unwrapped.publications (year,report_id,validated_at)
+         SELECT year,report_id,validated_at FROM approved
+         ON CONFLICT (year) DO UPDATE SET report_id=EXCLUDED.report_id,
+                                           validated_at=EXCLUDED.validated_at",
+    )
+    .bind(id)
+    .bind(i64::try_from(report.network.controllers.len())?)
+    .bind(i64::try_from(report.artccs.len())?)
+    .bind(i64::try_from(locals)?)
+    .execute(db)
+    .await?;
+    anyhow::ensure!(
+        result.rows_affected() == 1,
+        "Report {id} failed publication checks"
+    );
+    Ok(())
+}

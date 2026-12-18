@@ -154,6 +154,7 @@ export type Summary = {
   year: number;
   subject: string;
   preview: boolean;
+  asOf?: string;
   headline: Metric;
   details: Metric[];
 };
@@ -167,10 +168,19 @@ export function duration(seconds: number) {
   return hours ? `${count(hours)}h ${minutes % 60}m` : `${minutes}m`;
 }
 
+// Only the report cutoff is public. Never derive this label from a shift.
+export function yearToDate(year: number, cutoff?: string) {
+  if (!cutoff || Date.parse(cutoff) >= Date.UTC(year + 1, 0, 1)) return;
+  const date = new Date(cutoff);
+  const day = date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return `${day}, ${date.toISOString().slice(11, 16)} UTC`;
+}
+
 function edition(report: Edition) {
   return {
     year: report.year,
-    preview: !!report.preview || Date.parse(report.cutoff) < Date.UTC(report.year + 1, 0, 1),
+    preview: !!report.preview,
+    asOf: report.preview ? undefined : yearToDate(report.year, report.cutoff),
   };
 }
 
@@ -210,6 +220,7 @@ export function personalSummary({ report, stats }: PersonalReport): Summary {
 export function summaryText(card: Summary) {
   return [
     `${card.subject} · vNAS Unwrapped ${card.year}${card.preview ? " (preview)" : ""}`,
+    ...(card.asOf ? [`Year to date · Through ${card.asOf}`] : []),
     ...[card.headline, ...card.details].map(([label, value]) => `${label} — ${value}`),
   ].join("\n");
 }
