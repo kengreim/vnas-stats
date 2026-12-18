@@ -81,7 +81,7 @@ async fn main() -> Result<()> {
     }
     let options = Options::parse(args.into_iter())?;
     let config = shared::load_config()?;
-    let pool = shared::initialize_db(&config.postgres, true).await?;
+    let pool = shared::initialize_db(&config.postgres).await?;
     generate(&pool, options).await?;
     Ok(())
 }

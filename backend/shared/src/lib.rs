@@ -85,18 +85,15 @@ pub mod error {
         #[error(transparent)]
         Config(#[from] ConfigError),
         #[error(transparent)]
-        Migration(#[from] sqlx::migrate::MigrateError),
-        #[error(transparent)]
         Db(#[from] sqlx::Error),
         #[error("missing environment variable {0}")]
         MissingEnvVar(String),
     }
 }
 
-#[instrument]
+#[instrument(skip(pg_config))]
 pub async fn initialize_db(
     pg_config: &PostgresConfig,
-    migrate: bool,
 ) -> Result<Pool<Postgres>, InitializationError> {
     let pool = PgPoolOptions::new()
         .max_connections(5)
@@ -104,11 +101,6 @@ pub async fn initialize_db(
         .await?;
 
     info!(name: "db.connected", "db pool created and connected");
-
-    // Run any new migrations
-    if migrate {
-        sqlx::migrate!("./migrations").run(&pool).await?;
-    }
 
     Ok(pool)
 }

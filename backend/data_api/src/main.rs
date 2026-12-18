@@ -29,7 +29,7 @@ async fn main() -> Result<(), anyhow::Error> {
     let (tracer_provider, meter_provider) = init_tracing_and_oltp("data_api")?;
     let config = load_config()?;
     info!(name: "config.loaded", "config loaded");
-    let pool = initialize_db(&config.postgres, false).await?;
+    let pool = initialize_db(&config.postgres).await?;
 
     let session_store = PostgresStore::new(pool.clone())
         .with_schema_name("data_api")

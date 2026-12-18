@@ -6,6 +6,8 @@ use thiserror::Error;
 pub enum ProcessorMainError {
     #[error("failed to initialize datafeed processor: {0}")]
     Initialization(#[from] InitializationError),
+    #[error("failed to migrate the shared database: {0}")]
+    Migration(#[from] sqlx::migrate::MigrateError),
     #[error("failed to clear initial backlog of fetched datafeeds")]
     InitialBacklog(#[from] BacklogProcessingError),
     #[error(transparent)]

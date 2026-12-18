@@ -49,8 +49,9 @@ async fn main() -> Result<(), ProcessorMainError> {
     let config = load_config().map_err(InitializationError::from)?;
     info!(name: "config.loaded", config = ?config, "config loaded");
 
-    // Initialize DB
-    let db_pool = initialize_db(&config.postgres, true).await?;
+    // Only this service owns the shared schema. Migrate before starting any tasks.
+    let db_pool = initialize_db(&config.postgres).await?;
+    sqlx::migrate!("../shared/migrations").run(&db_pool).await?;
 
     // Arc for state for health check endpoint
     let last_processed_datafeed = Arc::new(RwLock::new(None));

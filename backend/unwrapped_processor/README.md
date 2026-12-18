@@ -2,7 +2,17 @@
 
 For production, follow the [deployment and publication runbook](../../docs/unwrapped-production.md).
 
-Run the batch from `backend/`. It applies pending shared SQLx migrations and saves a **new, unpublished** report in PostgreSQL. No live fetcher, processor, web server or R2 connection is required. Keep the restored development snapshot isolated from the live workers.
+Run the batch from `backend/` against a migrated database. It saves a **new, unpublished** report in PostgreSQL. Only the datafeed processor applies shared SQLx migrations on startup. No feed worker needs to be running during report generation. Keep development snapshots isolated from live workers.
+
+## Standalone Coolify application
+
+Use `/backend` as the build context with [Unwrapped.Dockerfile](../Unwrapped.Dockerfile). Supply `VNAS_STATS__POSTGRES__CONNECTION_STRING` at runtime. The container stays idle between jobs. Run this command in the application's terminal or scheduled task after the processor has migrated the database.
+
+```sh
+/usr/local/bin/unwrapped_processor --year 2026
+```
+
+See the [Coolify setup](../../docs/unwrapped-production.md#configure-the-standalone-generator) and [scheduling instructions](../../docs/unwrapped-production.md#run-or-schedule-generation). Publication is separate.
 
 ## Run against the development snapshot
 
@@ -18,7 +28,7 @@ export VNAS_STATS__POSTGRES__CONNECTION_STRING="postgresql://vnas_dev:${VNAS_DEV
 cargo run --locked --release -p unwrapped_processor -- --year 2026
 ```
 
-The binary uses the backend's shared configuration. Check the selected database before running. A fresh Docker volume contains no data. Restore a snapshot with the [development tables](../../docs/2026-unwrapped.md#development-data) and the matching SQLx migration history first.
+The binary uses the backend's shared configuration. Check the selected database before running. A fresh Docker volume contains no data. Restore a snapshot with the [development tables](../../docs/2026-unwrapped.md#development-data), the Unwrapped schema and matching SQLx migration history first. For an older development snapshot, apply pending migrations with the SQLx CLI using `sqlx migrate run --source shared/migrations` from `backend/` with `DATABASE_URL` set to the isolated development database.
 
 For a rehearsal ending at a specific instant, include a time zone.
 

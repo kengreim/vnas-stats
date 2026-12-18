@@ -53,16 +53,16 @@ Use the existing services and [Dockerfile build settings](https://coolify.io/doc
 
 | Service | Dockerfile | Startup behavior |
 | --- | --- | --- |
-| Feed processor | `Processor.Dockerfile` | Applies pending shared SQLx migrations and processes queued feeds |
-| Feed fetcher | `Fetcher.Dockerfile` | Applies migrations and collects feeds |
-| ARTCC updater, if deployed | `ArtccUpdater.Dockerfile` | Applies migrations when it runs |
+| Feed processor | `Processor.Dockerfile` | Sole owner of the shared SQLx migrations. Applies them before processing queued feeds. |
+| Feed fetcher | `Fetcher.Dockerfile` | Connects and collects feeds |
+| ARTCC updater, if deployed | `ArtccUpdater.Dockerfile` | Connects and serves directory updates |
 | Rust API | `Api.Dockerfile` | Connects without migrating. Exposes HTTP on container port 8080 |
-| Annual generator | Separate one-off executable in step 4 | Applies migrations and writes one unpublished report |
+| Unwrapped generator | [`Unwrapped.Dockerfile`](../backend/Unwrapped.Dockerfile) | Stays idle. Each scheduled or manual command connects and writes one unpublished report. |
 
-**Before restarting services**, check log handling. The current workers log their loaded configuration at INFO, and [shared database initialization](../backend/shared/src/lib.rs) uses [tracing argument capture](https://docs.rs/tracing/latest/tracing/attr.instrument.html). Use `RUST_LOG=warn` as a conservative launch setting on these services and the API until sensitive fields are redacted. Confirm the effective filter and check your log and telemetry sinks. Keep OAuth credentials on the API only. If prior logs contain credentials, restrict access and rotate the affected secrets.
+**Before restarting services**, check log handling. The feed workers and updater log their loaded configuration at INFO. Use `RUST_LOG=warn` as a conservative launch setting on these services and the API until sensitive fields are redacted. Confirm the effective filter and check your log and telemetry sinks. Keep OAuth credentials on the API only. If prior logs contain credentials, restrict access and rotate the affected secrets.
 
-1. Prepare compatible builds of every service that runs migrations. SQLx embeds the migration list at build time. An older worker can fail on its next restart when it finds a newer migration in the database. Keep a rollback build containing the new migration files.
-2. Update the existing feed processor first with migration privileges. Leave the fetcher collecting during the restart. Verify queue processing resumes. Roll the fetcher and any updater forward one at a time. Avoid duplicate collectors. If worker roles lack DDL rights, run the [generator](#4-generate-and-review-the-report) once under the migration role first. That also creates an unpublished candidate when data is available.
+1. **One-time transition on the existing database** — Deploy the new fetcher and ARTCC updater first. Verify they can connect and the fetcher is collecting. Their older binaries check embedded migration lists at startup and can fail after the database advances. Avoid duplicate collectors. For a fresh installation, start with the processor to create the schema.
+2. Redeploy the [datafeed processor](../backend/datafeed_processor/src/main.rs) with migration privileges. Keep the fetcher running during this restart. Confirm the processor starts and drains the queue. If migration fails, resolve the error before starting dependent services.
 3. Check the [report](../backend/shared/migrations/20261216000000_create_unwrapped.sql) and [share-link](../backend/shared/migrations/20261216010000_create_unwrapped_share_links.sql) migrations. Both versions must return `success = t`. Use the embedded migrator to keep SQLx history consistent.
 
 ```bash
@@ -73,6 +73,16 @@ SELECT year, report_id, validated_at FROM unwrapped.publications ORDER BY year D
 SELECT count(*) AS queued, min(created_at) AS oldest_queued FROM datafeed_queue;
 SQL
 ```
+
+For later schema changes, rebuild the processor with the updated `backend/shared/migrations/` directory and deploy it before services that require the new schema. Include this directory in the processor's build triggers. A calculation-only change needs just the generator redeployed.
+
+### Configure the standalone generator
+
+Create a separate Dockerfile application in Coolify using the same Git revision and private database network. Use base directory `/backend` and Dockerfile location `Unwrapped.Dockerfile`. Keep the default start command and a single running instance. There is no public domain, port mapping, HTTP health check or persistent volume. The image runs `sleep infinity` as an unprivileged user under Tini. Starting the container makes no database connection.
+
+Set only the runtime secret `VNAS_STATS__POSTGRES__CONNECTION_STRING` to the database URI reachable from this container. The generator needs schema usage, reads of `session_activity_stats`, `controller_sessions`, `callsign_sessions`, `facilities` and `facility_positions`, inserts into `unwrapped.reports` and its four statistics tables, and permission to read the returned `report_id` column on `unwrapped.reports`. It needs no migration, publication or share-link privileges.
+
+Deploy and check `/usr/local/bin/unwrapped_processor --help` in the Coolify terminal. This checks the executable. [Step 4](#4-generate-and-review-the-report) verifies database access and scheduling.
 
 ### Configure the API
 
@@ -158,32 +168,22 @@ SELECT previous, t, t - previous AS gap FROM gaps
 WHERE previous IS NOT NULL ORDER BY gap DESC LIMIT 10;
 ```
 
-### Run the one-off job
+### Run or schedule generation
 
-Build on a trusted host with a current stable Rust toolchain, OpenSSL development libraries and private database access. The generator is a separate binary. Neither the API image nor `Processor.Dockerfile` includes it. The production URI must be reachable **from the machine running the command**. If the Coolify database hostname resolves only inside Docker, use a private tunnel or a job on that network.
+In the **Unwrapped generator** application, open [Scheduled Tasks](https://coolify.io/docs/applications/operations/scheduled-tasks) and add a task. To run only once, you can also execute the same command directly in the application's terminal.
 
-```bash
-(cd backend && cargo build --release --locked -p unwrapped_processor)
-backend/target/release/unwrapped_processor --help
-```
+| Setting | Value |
+| --- | --- |
+| Name | Unwrapped 2026 |
+| Command | `/usr/local/bin/unwrapped_processor --year 2026` |
+| Frequency for daily rehearsals | `15 0 * * *` for 00:15 in the deployment server’s time zone. Confirm UTC or adjust the schedule. |
+| Container | The standalone Unwrapped application |
 
-Inject `VNAS_STATS__POSTGRES__CONNECTION_STRING` through the job’s secret store. For a manual Bash run you can enter it at a hidden prompt in a subshell. Run one instance at a time.
+Use **Execute now** while the container is running. Coolify executes the command inside the container, so omit `docker exec`. Inspect the exit status and output under **Recent executions**. Confirm the report UUID in the intended database. The process exits after each run while the container remains available for the next task.
 
-```bash
-(
-  set -e
-  set +x
-  read -rsp 'Generator PostgreSQL URI: ' VNAS_STATS__POSTGRES__CONNECTION_STRING
-  printf '\n'
-  : "${VNAS_STATS__POSTGRES__CONNECTION_STRING:?Missing database URI}"
-  export VNAS_STATS__POSTGRES__CONNECTION_STRING
-  backend/target/release/unwrapped_processor --year 2026
-)
-```
+A successful final run prints `2026 full-year report <UUID> (unpublished)`. Save the UUID from that run. If it says `preview`, check the actual cutoff and feed progress, then run again when ready. Each run gets a fresh ID. If you see a missing table, verify the database URI, processor deployment and migration history in step 2.
 
-A successful final run prints `2026 full-year report <UUID> (unpublished)`. Save the UUID from that run. If it says `preview`, check the actual cutoff and feed progress, then run again when ready. Each run gets a fresh ID. A failed batch can leave successfully applied migrations in place.
-
-For December rehearsals, use the same command with the current data or add `--cutoff 2026-12-15T00:00:00Z`. Prefer the [isolated development setup](../backend/unwrapped_processor/README.md) for repeated rehearsals. A scheduled Coolify job needs an image containing the generator and a database secret. Schedule generation only, avoid overlapping runs and monitor storage. Final publication remains a separate decision.
+For December rehearsals, use the same command with the current data or add `--cutoff 2026-12-15T00:00:00Z`. Prefer the [isolated development setup](../backend/unwrapped_processor/README.md) for repeated rehearsals. Avoid overlapping runs and monitor storage. Each execution creates an unpublished report. Disable the schedule after the final run. You can stop the idle generator without interrupting published reviews.
 
 ### Review one candidate
 
@@ -290,6 +290,6 @@ psql -X -v action=withdraw -v year="${YEAR:?}" -v expected="${LIVE:?}" \
 
 Repeat the API and browser checks. After withdrawal, the year should disappear from `/years`, its public recap should return 404 and linked reports should be unavailable. Corrections and restores update what existing links show, subject to the owner's original field choices. Purge any stale edge entries and reload open tabs.
 
-For an application failure, restore the previous Cloudflare deployment and compatible API image. Keep the report tables, live session data, share records and SQLx history intact. If a worker needs to go back, use a build that still includes all applied migrations. Confirm the feed queue drains and Iron Mic continues updating.
+For an application failure, restore the previous Cloudflare deployment and compatible API image. Keep the report tables, live session data, share records and SQLx history intact. If the processor needs to go back, use a build that still includes all applied migrations. Keep the fetcher and updater on versions that connect without migrating. Confirm the feed queue drains and Iron Mic continues updating.
 
 For another year, update the UTC dates, review the calculation rules and confirm both the frontend and publication script support that release’s schema and calculation version. The script deliberately checks the versions used for this launch.
