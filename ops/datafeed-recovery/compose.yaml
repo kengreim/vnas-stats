@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${CAPTURE_PASSWORD:?use capture.sh}
+    volumes:
+      - data:/var/lib/postgresql
+      - ./queue.sql:/docker-entrypoint-initdb.d/queue.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  fetcher:
+    build:
+      context: ../../backend
+      dockerfile: Fetcher.Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 60s
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      VNAS_STATS__POSTGRES__CONNECTION_STRING: postgres://postgres:${CAPTURE_PASSWORD}@db/postgres
+      VNAS_STATS__FETCHER__INTERVAL_SECONDS: "15"
+      RUST_LOG: warn
+      OTEL_SERVICE_NAME: recovery-fetcher
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://127.0.0.1:4317
+      OTEL_EXPORTER_OTLP_HEADERS: ""
+volumes:
+  data:
