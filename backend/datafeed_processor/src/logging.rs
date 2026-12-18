@@ -2,13 +2,13 @@ use crate::database::queries::{
     QueryError, fetch_callsign_session_details, fetch_position_session_details,
 };
 use crate::helpers::ControllerAction;
-use sqlx::{Pool, Postgres, Transaction};
+use sqlx::{Postgres, Transaction};
 use std::collections::HashSet;
 use tracing::{Level, debug, event_enabled, warn};
 use uuid::Uuid;
 
 pub async fn debug_log_sessions_changes(
-    pool: &Pool<Postgres>,
+    tx: &mut Transaction<'_, Postgres>,
     controller_actions: &[ControllerAction],
     new_callsign_session_ids: &HashSet<Uuid>,
     new_position_session_ids: &HashSet<Uuid>,
@@ -19,7 +19,6 @@ pub async fn debug_log_sessions_changes(
         return Ok(());
     }
 
-    let mut tx = pool.begin().await?;
     let closed_callsign_set: HashSet<Uuid> = closed_callsign_session_ids.iter().copied().collect();
     let closed_position_set: HashSet<Uuid> = closed_position_session_ids.iter().copied().collect();
 
@@ -62,14 +61,14 @@ pub async fn debug_log_sessions_changes(
         debug!(name: "datafeed.processed.debug.controllers.opened", controllers = ?created_controllers, "opened controller sessions");
     }
     log_callsign_sessions(
-        &mut tx,
+        tx,
         new_callsign_session_ids,
         "no opened callsign sessions",
         "opened callsign sessions",
     )
     .await?;
     log_position_sessions(
-        &mut tx,
+        tx,
         new_position_session_ids,
         "no opened position sessions",
         "opened position sessions",
@@ -83,14 +82,14 @@ pub async fn debug_log_sessions_changes(
         debug!(name: "datafeed.processed.debug.controllers.closed", controllers = ?closed_controllers, "closed controller sessions");
     }
     log_callsign_sessions(
-        &mut tx,
+        tx,
         &closed_callsign_set,
         "no closed callsign sessions",
         "closed callsign sessions",
     )
     .await?;
     log_position_sessions(
-        &mut tx,
+        tx,
         &closed_position_set,
         "no closed position sessions",
         "closed position sessions",
@@ -119,7 +118,7 @@ pub async fn debug_log_sessions_changes(
     }
 
     log_callsign_sessions(
-        &mut tx,
+        tx,
         &callsign_stayed.iter().copied().collect(),
         "",
         "callsign sessions remain active although controller sessions closed",
@@ -127,14 +126,12 @@ pub async fn debug_log_sessions_changes(
     .await?;
 
     log_position_sessions(
-        &mut tx,
+        tx,
         &position_stayed.iter().copied().collect(),
         "",
         "position sessions remain active although controller sessions closed",
     )
     .await?;
-
-    tx.commit().await?;
 
     Ok(())
 }

@@ -1,0 +1,29 @@
+# Independent collector on agents. Supply R2 credentials from outside the repo.
+name: vnas-r2-backup
+services:
+  backup:
+    build:
+      context: .
+      dockerfile: Fetcher.Dockerfile
+    restart: unless-stopped
+    environment:
+      VNAS_R2_ROLE: backup
+      VNAS_R2_ENDPOINT: ${VNAS_R2_ENDPOINT:?set the account S3 endpoint}
+      VNAS_R2_BUCKET: ${VNAS_R2_BUCKET:?set a private bucket name}
+      VNAS_R2_ACCESS_KEY_ID: ${VNAS_R2_ACCESS_KEY_ID:?set the backup access key}
+      VNAS_R2_SECRET_ACCESS_KEY: ${VNAS_R2_SECRET_ACCESS_KEY:?set the backup secret}
+      VNAS_R2_SPOOL: /var/lib/vnas
+      VNAS_STATS__FETCHER__INTERVAL_SECONDS: "15"
+      RUST_LOG: warn,datafeed_fetcher=info
+      OTEL_SERVICE_NAME: vnas-r2-backup
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://127.0.0.1:4317
+      OTEL_EXPORTER_OTLP_HEADERS: ""
+    volumes:
+      - spool:/var/lib/vnas
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  spool:

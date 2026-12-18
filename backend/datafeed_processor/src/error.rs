@@ -18,6 +18,10 @@ pub enum ProcessorMainError {
 
 #[derive(Debug, Error)]
 pub enum BacklogProcessingError {
+    #[error("queue record {0} has a mismatched payload timestamp")]
+    TimestampMismatch(uuid::Uuid),
+    #[error("refusing a new version older than processed history, queue record {0}")]
+    OutOfOrder(uuid::Uuid),
     #[error("query error: {0}")]
     Query(#[from] QueryError),
     #[error("payload processing error: {0}")]
