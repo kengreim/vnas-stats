@@ -83,22 +83,48 @@ async fn list(store: &dyn ObjectStore, at: DateTime<Utc>) -> Result<Vec<(DateTim
     Ok(result)
 }
 
-/// First observe the uploader crossing the boundary, then list the window.
-/// Listing in the opposite order can miss concurrent uploads at an hour change.
+pub(super) struct Window {
+    pub keys: Vec<Path>,
+    pub backup_through: DateTime<Utc>,
+    pub largest: TimeDelta,
+    pub gaps: Vec<Value>,
+}
+
+impl Window {
+    pub fn severity(&self, limits: GapLimits) -> &'static str {
+        if self.largest > limits.critical {
+            "critical"
+        } else if self.largest > limits.trigger {
+            "warning"
+        } else {
+            "ok"
+        }
+    }
+}
+
+/// Look beyond the entire right boundary, even when the backup comes back
+/// several hours later. The filename suffix sorts after this bare timestamp.
+/// Require a readable witness before listing the earlier, now stable hours.
+async fn witness(store: &dyn ObjectStore, hi: DateTime<Utc>) -> Result<DateTime<Utc>> {
+    let offset = Path::from(format!("{}/{}", hour(hi), hi.timestamp_micros()));
+    let prefix = Path::from(PREFIX);
+    let mut after = store.list_with_offset(Some(&prefix), &offset);
+    while let Some(meta) = after.try_next().await? {
+        if timestamp(&meta.location)? >= hi {
+            ensure!(meta.size <= MAX_BYTES as u64, "oversized backup witness");
+            return Ok(get(store, meta.location).await?.captured);
+        }
+    }
+    anyhow::bail!("waiting for backup uploader to cross {hi}")
+}
+
 pub(super) async fn window(
     store: &dyn ObjectStore,
     lo: DateTime<Utc>,
     hi: DateTime<Utc>,
     limits: GapLimits,
-) -> Result<Vec<Path>> {
-    let mut witnessed = false;
-    for at in [hi, hi + TimeDelta::hours(1)] {
-        if list(store, at).await?.iter().any(|(t, _)| *t >= hi) {
-            witnessed = true;
-            break;
-        }
-    }
-    ensure!(witnessed, "waiting for backup uploader to cross {hi}");
+) -> Result<Window> {
+    let backup_through = witness(store, hi).await?;
     let mut objects = Vec::new();
     let mut cursor = lo
         .with_minute(0)
@@ -117,28 +143,26 @@ pub(super) async fn window(
         cursor += TimeDelta::hours(1);
     }
     objects.sort_unstable();
-    // Include the intervals from/to the two live polls even if R2 had
-    // no intervening polls. Only the largest remaining gap blocks release.
+    // Count both boundaries, including a window with no recoverable polls.
     let mut previous = lo;
-    let mut largest = (lo, lo);
+    let mut largest = TimeDelta::zero();
+    let mut gaps = Vec::new();
     for at in objects.iter().map(|(t, _)| *t).chain([hi]) {
-        if at - previous > largest.1 - largest.0 {
-            largest = (previous, at);
+        let duration = at - previous;
+        largest = largest.max(duration);
+        if duration > limits.trigger {
+            gaps.push(serde_json::json!({
+                "start": previous, "end": at, "duration_us": duration.num_microseconds()
+            }));
         }
         previous = at;
     }
-    let (start, end) = largest;
-    let remaining = end - start;
-    ensure!(
-        remaining <= limits.critical,
-        "critical gap in backup coverage from {start} to {end} exceeds {} seconds",
-        limits.critical.num_seconds()
-    );
-    if remaining > limits.trigger {
-        tracing::warn!(%start, %end, gap_ms = remaining.num_milliseconds(),
-            "incomplete backup coverage within tolerance, continuing recovery");
-    }
-    Ok(objects.into_iter().map(|(_, key)| key).collect())
+    Ok(Window {
+        keys: objects.into_iter().map(|(_, key)| key).collect(),
+        backup_through,
+        largest,
+        gaps,
+    })
 }
 
 pub(super) async fn get(store: &dyn ObjectStore, key: Path) -> Result<Poll> {

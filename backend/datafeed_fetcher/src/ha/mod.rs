@@ -1,5 +1,7 @@
 //! Optional primary and backup roles of the existing fetcher binary.
+mod alerts;
 mod archive;
+mod audit;
 mod primary;
 
 use anyhow::{Context, Result, ensure};
@@ -249,6 +251,10 @@ pub(super) async fn run(role: &str) -> Result<()> {
         interval, trigger, critical, "starting durable datafeed collection"
     );
     tokio::select! {
+        () = async {
+            alerts::run(database.as_deref()).await;
+            std::future::pending::<()>().await;
+        } => unreachable!(),
         result = capture(&spool, &health, Duration::from_secs(interval)) => result,
         result = deliver(&spool, &health, &store, database.as_deref(), limits) => result,
         result = axum::serve(listener, app) => Ok(result?),

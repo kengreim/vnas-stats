@@ -3,6 +3,7 @@
 use super::{
     GapLimits, Spool,
     archive::{self, Poll},
+    audit::{self, Recovery},
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
@@ -10,7 +11,7 @@ use futures::{StreamExt, TryStreamExt, stream};
 use object_store::ObjectStore;
 use shared::ingestion;
 use sqlx::{Connection, PgConnection};
-use tracing::{info, warn};
+use tracing::info;
 
 pub(super) struct Primary {
     db: PgConnection,
@@ -55,31 +56,27 @@ impl Primary {
         lo: DateTime<Utc>,
         hi: DateTime<Utc>,
         limits: GapLimits,
-    ) -> Result<()> {
-        // This update waits for any processor batch already in progress.
-        let accepted: bool = sqlx::query_scalar(
-            "UPDATE datafeed_ingestion SET ready=false
-            RETURNING COALESCE(accept_gap_until >= $1,false)",
-        )
-        .bind(hi)
-        .fetch_one(&mut self.db)
-        .await?;
-        if accepted {
-            warn!(%lo, %hi, "operator explicitly accepted a gap without replay");
-            return Ok(());
+    ) -> Result<Recovery> {
+        // Wait for any running batch before touching R2. A failed list,
+        // witness or download leaves this gate closed across retries.
+        sqlx::query("UPDATE datafeed_ingestion SET ready=false")
+            .execute(&mut self.db)
+            .await?;
+        let id = audit::begin(&mut self.db, lo, hi, limits).await?;
+        info!(%id, %lo, %hi, "recovering missing polls from R2");
+        let window = archive::window(store, lo, hi, limits).await?;
+        {
+            let mut downloads = stream::iter(window.keys.iter().cloned())
+                .map(|key| archive::get(store, key))
+                .buffered(6);
+            while let Some(poll) = downloads.try_next().await? {
+                self.stage(poll).await?;
+            }
         }
-        info!(%lo, %hi, "recovering missing polls from R2");
-        let keys = archive::window(store, lo, hi, limits).await?;
-        let mut downloads = stream::iter(keys)
-            .map(|key| archive::get(store, key))
-            .buffered(6);
-        while let Some(poll) = downloads.try_next().await? {
-            self.stage(poll).await?;
-        }
-        Ok(())
+        Ok(Recovery { id, window, limits })
     }
 
-    async fn publish(&mut self, through: DateTime<Utc>) -> Result<()> {
+    async fn publish(&mut self, through: DateTime<Utc>, recoveries: &[Recovery]) -> Result<()> {
         let mut tx = self.db.begin().await?;
         let (enabled, _) = ingestion::lock(&mut tx).await?;
         ensure!(enabled, "ingestion was disabled");
@@ -106,19 +103,22 @@ impl Primary {
         .execute(&mut *tx)
         .await?
         .rows_affected();
-        sqlx::query(
-            "UPDATE datafeed_ingestion SET ready=true,last_poll=$1,
-            accept_gap_until=CASE WHEN accept_gap_until > $1 THEN accept_gap_until END",
-        )
-        .bind(through)
-        .execute(&mut *tx)
-        .await?;
+        for recovery in recoveries {
+            recovery.finish(&mut tx).await?;
+        }
+        sqlx::query("UPDATE datafeed_ingestion SET ready=true,last_poll=$1")
+            .bind(through)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM staged").execute(&mut *tx).await?;
         sqlx::query("NOTIFY datafeed_queue")
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
         self.last = Some(through);
+        for recovery in recoveries {
+            recovery.report();
+        }
         info!(added, %through, "published datafeed polls");
         Ok(())
     }
@@ -134,6 +134,7 @@ impl Primary {
     ) -> Result<bool> {
         let mut cursor = self.last;
         let mut consumed = Vec::new();
+        let mut recoveries = Vec::new();
         loop {
             let files = spool.files().await?;
             let mut staged = false;
@@ -160,7 +161,7 @@ impl Primary {
                 if let Some(lo) = cursor {
                     ensure!(poll.captured > lo, "non-monotonic capture clock");
                     if poll.captured - lo > limits.trigger {
-                        self.recover(store, lo, poll.captured, limits).await?;
+                        recoveries.push(self.recover(store, lo, poll.captured, limits).await?);
                     }
                 }
                 cursor = Some(poll.captured);
@@ -173,7 +174,7 @@ impl Primary {
             }
         }
         if let Some(through) = cursor.filter(|_| !consumed.is_empty()) {
-            self.publish(through).await?;
+            self.publish(through, &recoveries).await?;
             for file in consumed {
                 spool.remove(&file).await?;
             }

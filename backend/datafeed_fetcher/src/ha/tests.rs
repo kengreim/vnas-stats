@@ -47,18 +47,16 @@ async fn backup_survives_restart_and_checks_both_seams() -> Result<()> {
     );
     put(&store, &poll(45, 45)).await?;
     put(&store, &poll(0, 0)).await?;
-    let keys = archive::window(&store, at(0), at(45), STRICT).await?;
+    let keys = archive::window(&store, at(0), at(45), STRICT).await?.keys;
     assert_eq!(keys.len(), 2);
     assert_eq!(keys[0], first.key());
     let restored = archive::get(&store, keys[0].clone()).await?;
     assert_eq!(restored.id, first.id);
     assert_eq!(restored.payload, first.payload);
     store.delete(&first.key()).await?;
-    assert!(
-        archive::window(&store, at(0), at(45), STRICT)
-            .await
-            .is_err()
-    );
+    let incomplete = archive::window(&store, at(0), at(45), STRICT).await?;
+    assert_eq!(incomplete.severity(STRICT), "critical");
+    assert_eq!(incomplete.keys.len(), 1);
     assert!(Poll::decode(&first.encode()?, "wrong").is_err());
     Ok(())
 }
@@ -101,6 +99,13 @@ async fn ha_replay(pool: PgPool) -> Result<()> {
     drop(primary);
     assert!(!allowed(&pool).await?);
     assert_eq!(spool.files().await?.len(), 1);
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT published_at IS NULL AND recovered_count IS NULL FROM datafeed_recoveries"
+        )
+        .fetch_one(&pool)
+        .await?
+    );
     put(&store, &broken).await?;
     let mut primary = claim(&pool).await?;
     let throttle = ThrottleConfig {
@@ -143,6 +148,13 @@ async fn ha_replay(pool: PgPool) -> Result<()> {
             .await?,
         7
     );
+    let audit: (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*),sum(attempts),sum(recovered_count)
+        FROM datafeed_recoveries WHERE severity='ok' AND published_at IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(audit, (1, 2, 3));
     // Simulate a later outage during this same primary session.
     spool.save(&poll(180, 180)).await?;
     assert!(
@@ -172,8 +184,23 @@ async fn ha_commit_failure(pool: PgPool) -> Result<()> {
     .execute(&pool)
     .await?;
     let mut primary = claim(&pool).await?;
-    spool.save(&poll(15, 15)).await?;
+    let mut notifications = sqlx::postgres::PgListener::connect_with(&pool).await?;
+    notifications.listen("datafeed_recovery_critical").await?;
+    spool.save(&poll(90, 90)).await?;
+    put(&store, &poll(15, 15)).await?;
+    put(&store, &poll(91, 90)).await?;
     assert!(primary.drain(&spool, &store, STRICT).await.is_err());
+    let id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM datafeed_recoveries
+        WHERE published_at IS NULL AND severity IS NULL AND recovered_count IS NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), notifications.recv())
+            .await
+            .is_err()
+    );
     drop(primary);
     assert!(!allowed(&pool).await?);
     assert_eq!(
@@ -194,6 +221,11 @@ async fn ha_commit_failure(pool: PgPool) -> Result<()> {
     let mut primary = claim(&pool).await?;
     assert!(primary.drain(&spool, &store, STRICT).await?);
     assert!(allowed(&pool).await?);
+    let notification = tokio::time::timeout(Duration::from_secs(2), notifications.recv()).await??;
+    assert_eq!(notification.payload(), id.to_string());
+    assert_eq!(sqlx::query_scalar::<_,i32>(
+        "SELECT attempts FROM datafeed_recoveries WHERE id=$1 AND severity='critical' AND recovered_count=1")
+        .bind(id).fetch_one(&pool).await?,2);
     // A different UUID before the checkpoint must never be silently deleted.
     spool.save(&poll(1, 1)).await?;
     assert!(primary.drain(&spool, &store, STRICT).await.is_err());
@@ -259,39 +291,37 @@ async fn critical_gap_includes_both_boundaries() -> Result<()> {
             .await
             .is_err()
     );
-    put(&store, &poll(400, 400)).await?;
-    // The longest known blip, when shared by both collectors, should pass.
+    // Confirmation can arrive much later than the hour of resumption.
+    put(&store, &poll(10_800, 10_800)).await?;
     let end = at(303) + TimeDelta::microseconds(197_448);
-    archive::window(&store, at(0), end, limits).await?;
-    archive::window(&store, at(0), at(360), limits).await?;
-    assert!(
-        archive::window(&store, at(0), at(361), limits)
-            .await
-            .is_err()
-    );
+    let blip = archive::window(&store, at(0), end, limits).await?;
+    assert_eq!(blip.severity(limits), "warning");
+    assert_eq!(blip.gaps[0]["duration_us"], 303_197_448);
+    for (seconds, expected) in [
+        (65, "ok"),
+        (66, "warning"),
+        (360, "warning"),
+        (361, "critical"),
+    ] {
+        let window = archive::window(&store, at(0), at(seconds), limits).await?;
+        assert_eq!(window.severity(limits), expected);
+    }
     put(&store, &poll(15, 15)).await?;
-    assert!(
-        archive::window(&store, at(0), at(390), limits)
-            .await
-            .is_err()
-    );
     put(&store, &poll(380, 380)).await?;
-    assert!(
-        archive::window(&store, at(0), at(390), limits)
-            .await
-            .is_err()
-    );
+    let window = archive::window(&store, at(0), at(390), limits).await?;
+    assert_eq!(window.severity(limits), "critical");
+    assert_eq!(window.keys.len(), 2);
+    assert_eq!(window.gaps[0]["start"], serde_json::json!(at(15)));
     put(&store, &poll(200, 200)).await?;
-    assert_eq!(
-        archive::window(&store, at(0), at(390), limits).await?.len(),
-        3
-    );
+    let window = archive::window(&store, at(0), at(390), limits).await?;
+    assert_eq!(window.severity(limits), "warning");
+    assert_eq!(window.gaps.len(), 2);
     Ok(())
 }
 
 #[sqlx::test(migrations = "../shared/migrations")]
 #[ignore = "requires disposable PostgreSQL 18"]
-async fn ha_critical_pause_preserves_later_polls(pool: PgPool) -> Result<()> {
+async fn ha_critical_alert_and_automatic_release(pool: PgPool) -> Result<()> {
     let limits = GapLimits::new(15, DEFAULT_TRIGGER_SECONDS, DEFAULT_CRITICAL_SECONDS)?;
     let dir = tempfile::tempdir()?;
     let spool = Spool::open(dir.path().into()).await?;
@@ -307,10 +337,9 @@ async fn ha_critical_pause_preserves_later_polls(pool: PgPool) -> Result<()> {
     put(&store, &poll(141, 140)).await?;
     spool.save(&poll(140, 140)).await?;
     primary.drain(&spool, &store, limits).await?;
-    put(&store, &poll(600, 600)).await?;
+    // No upload past 590 yet. The processor still has to wait.
     spool.save(&poll(590, 590)).await?;
-    let err = primary.drain(&spool, &store, limits).await.unwrap_err();
-    assert!(err.to_string().contains("critical gap"), "{err}");
+    assert!(primary.drain(&spool, &store, limits).await.is_err());
     drop(primary);
     assert!(!allowed(&pool).await?);
     spool.save(&poll(605, 605)).await?;
@@ -322,8 +351,9 @@ async fn ha_critical_pause_preserves_later_polls(pool: PgPool) -> Result<()> {
             .await?,
         at(140)
     );
-    // Repair coverage. Each remaining interval is below the critical limit.
-    put(&store, &poll(365, 365)).await?;
+
+    // A witness confirms a 449 s interval. No repair or override needed.
+    put(&store, &poll(600, 600)).await?;
     let mut primary = claim(&pool).await?;
     primary.drain(&spool, &store, limits).await?;
     assert!(allowed(&pool).await?);
@@ -331,9 +361,87 @@ async fn ha_critical_pause_preserves_later_polls(pool: PgPool) -> Result<()> {
         sqlx::query_scalar("SELECT created_at FROM datafeed_queue ORDER BY created_at")
             .fetch_all(&pool)
             .await?;
-    // The upload at 141 confirmed the first window and is a real poll
-    // inside the second window, even though its version repeats 140.
-    assert_eq!(times, [0, 65, 100, 140, 141, 365, 590, 605, 620].map(at));
+    assert_eq!(times, [0, 65, 100, 140, 141, 590, 605, 620].map(at));
     assert_eq!(spool.files().await?.len(), 0);
+    let row: (i32, i32, i64, bool) = sqlx::query_as(
+        "SELECT attempts,recovered_count,largest_gap_us,
+            (SELECT id FROM datafeed_queue WHERE created_at=$1)=ANY(recovered_poll_ids)
+         FROM datafeed_recoveries WHERE severity='critical' AND published_at IS NOT NULL",
+    )
+    .bind(at(141))
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(row, (2, 1, 449_000_000, true));
+
+    // A gap with zero backups inside it also resumes automatically.
+    spool.save(&poll(1040, 1040)).await?;
+    put(&store, &poll(1045, 1045)).await?;
+    primary.drain(&spool, &store, limits).await?;
+    assert!(allowed(&pool).await?);
+    assert_eq!(
+        sqlx::query_scalar::<_, i32>(
+            "SELECT recovered_count FROM datafeed_recoveries WHERE gap_end=$1"
+        )
+        .bind(at(1040))
+        .fetch_one(&pool)
+        .await?,
+        0
+    );
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../shared/migrations")]
+#[ignore = "requires disposable PostgreSQL 18 and loopback"]
+async fn ha_webhook_retry(pool: PgPool) -> Result<()> {
+    use axum::{Json, routing::post};
+    use tokio::sync::mpsc;
+    let dir = tempfile::tempdir()?;
+    let spool = Spool::open(dir.path().into()).await?;
+    let store = InMemory::new();
+    let mut primary = claim(&pool).await?;
+    spool.save(&poll(0, 0)).await?;
+    spool.save(&poll(400, 400)).await?;
+    put(&store, &poll(401, 400)).await?;
+    primary.drain(&spool, &store, STRICT).await?;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let (send, mut received) = mpsc::channel(3);
+    let app = Router::new()
+        .route("/fail", post(|| async { StatusCode::SERVICE_UNAVAILABLE }))
+        .route(
+            "/success",
+            post(move |Json(data): Json<serde_json::Value>| async move {
+                send.send(data).await.unwrap();
+                StatusCode::NO_CONTENT
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let failed = format!("{endpoint}/fail").parse()?;
+    let success = format!("{endpoint}/success").parse()?;
+    assert!(alerts::send_next(&pool, &client, &failed).await.is_err());
+    assert!(allowed(&pool).await?);
+    alerts::send_next(&pool, &client, &success).await?;
+    assert!(received.try_recv().is_err());
+    let id: Uuid = sqlx::query_scalar(
+        "UPDATE datafeed_recoveries SET webhook_attempt_at=now()-interval '2 minutes'
+          WHERE webhook_sent_at IS NULL RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await?;
+    alerts::send_next(&pool, &client, &success).await?;
+    let data = received.try_recv()?;
+    assert!(data["content"].as_str().unwrap().contains(&id.to_string()));
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT webhook_sent_at IS NOT NULL FROM datafeed_recoveries"
+        )
+        .fetch_one(&pool)
+        .await?
+    );
+    alerts::send_next(&pool, &client, &success).await?;
+    assert!(received.try_recv().is_err());
+    server.abort();
     Ok(())
 }

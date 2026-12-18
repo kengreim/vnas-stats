@@ -50,6 +50,8 @@ Expect the primary, successful migration history, source and session tables, and
 
 ## 2. Update the database and API in Coolify
 
+If this deployment includes R2 recovery, use the [two-VM maintenance guide](datafeed-coolify.md) for the feed workers and the ARTCC updater first. Its coordinated cutover replaces steps 1 and 2 below. Confirm recovery before publishing a report.
+
 Use the existing services and [Dockerfile build settings](https://coolify.io/docs/applications/builds/dockerfile). Set the Git base directory to `/backend`. Each Dockerfile below is relative to that directory. Keep the existing worker environment and network settings.
 
 | Service | Dockerfile | Startup behavior |
@@ -60,10 +62,10 @@ Use the existing services and [Dockerfile build settings](https://coolify.io/doc
 | Rust API | `Api.Dockerfile` | Connects without migrating. Exposes HTTP on container port 8080 |
 | Unwrapped generator | [`Unwrapped.Dockerfile`](../backend/Unwrapped.Dockerfile) | Stays idle. Each scheduled or manual command connects and writes one unpublished report. |
 
-**Before restarting services**, check log handling. The feed workers and updater log their loaded configuration at INFO. Use `RUST_LOG=warn` as a conservative launch setting on these services and the API until sensitive fields are redacted. Confirm the effective filter and check your log and telemetry sinks. Keep OAuth credentials on the API only. If prior logs contain credentials, restrict access and rotate the affected secrets.
+**Before restarting services**, check log handling. The ARTCC updater and older feed workers log their loaded configuration at INFO. Use `RUST_LOG=warn` as a conservative launch setting on these services and the API until sensitive fields are redacted. Confirm the effective filter and check your log and telemetry sinks. Keep OAuth credentials on the API only. If prior logs contain credentials, restrict access and rotate the affected secrets.
 
-1. **One-time transition on the existing database** — Deploy the new fetcher and ARTCC updater first. Verify they can connect and the fetcher is collecting. Their older binaries check embedded migration lists at startup and can fail after the database advances. Avoid duplicate collectors. For a fresh installation, start with the processor to create the schema.
-2. Redeploy the [datafeed processor](../backend/datafeed_processor/src/main.rs) with migration privileges. Keep the fetcher running during this restart. Confirm the processor starts and drains the queue. If migration fails, resolve the error before starting dependent services.
+1. **One-time transition without R2** — Deploy the connect-only ARTCC updater first if installed. Leave the existing fetcher running until the new processor applies the migrations. The new fetcher requires the ingestion table even in direct-only mode. The legacy fetcher and updater check embedded migration lists at startup and can fail on restart after the database advances. For a fresh installation, start with the processor to create the schema.
+2. Redeploy the [datafeed processor](../backend/datafeed_processor/src/main.rs) with migration privileges. Keep the fetcher running during this restart. Confirm the processor starts and drains the queue. If migration fails, resolve the error before starting dependent services. After migration, replace the old fetcher with the new one, leaving `VNAS_R2_ROLE` unset for direct-only collection. Run only one fetcher and verify new enqueues.
 3. Check the [report](../backend/shared/migrations/20261216000000_create_unwrapped.sql), [share-link](../backend/shared/migrations/20261216010000_create_unwrapped_share_links.sql) and [year-to-date](../backend/shared/migrations/20261218000000_publish_unwrapped_ytd.sql) migrations. All three versions must return `success = t`. Use the embedded migrator to keep SQLx history consistent.
 
 ```bash
