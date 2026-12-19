@@ -52,6 +52,8 @@ backup_compose exec -T backup df -h /var/lib/vnas
 
 ## 3. Stage the production settings before downtime
 
+Use the [per-application environment checklist](production-environment.md) to prepare the values. If saving a setting or adding a volume triggers a deployment, make that change when the service is due to deploy.
+
 **One-time compatibility check.** The older `master` ARTCC updater calls `initialize_db(&config.postgres, true)` at startup. Its older embedded SQLx migration list can cause startup to fail after the schema advances. If that build is still deployed, update the ARTCC updater from the new revision with `/backend` and `ArtccUpdater.Dockerfile` before step 5. If deployments are blocked, do this immediately after the Docker upgrade, before the new processor starts. Keep its existing database and network settings and use `RUST_LOG=warn` because this updater logs its config at INFO. Check connectivity and updater logs. Skip this if the updater is absent or already runs the connect-only build. The older API already connects without running migrations. No API or Cloudflare Pages rollout is required for recovery.
 
 In Coolify, edit the two existing [Dockerfile applications](https://coolify.io/docs/applications/builds/dockerfile). Keep one instance of each. Stage the changes without starting overlapping deployments. Use the existing database URL, logging and OpenTelemetry settings. Both workers need `RUST_LOG`. Include `datafeed_fetcher=info` and `datafeed_processor=info` in their respective filters during maintenance.

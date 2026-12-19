@@ -50,6 +50,8 @@ Expect the primary, successful migration history, source and session tables, and
 
 ## 2. Update the database and API in Coolify
 
+See the [production environment checklist](production-environment.md) for copyable settings by application.
+
 If this deployment includes R2 recovery, use the [two-VM maintenance guide](datafeed-coolify.md) for the feed workers and the ARTCC updater first. Its coordinated cutover replaces steps 1 and 2 below. Confirm recovery before publishing a report.
 
 Use the existing services and [Dockerfile build settings](https://coolify.io/docs/applications/builds/dockerfile). Set the Git base directory to `/backend`. Each Dockerfile below is relative to that directory. Keep the existing worker environment and network settings.
