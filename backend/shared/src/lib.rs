@@ -128,6 +128,15 @@ pub async fn shutdown_listener(token: Option<CancellationToken>) {
     }
 }
 
+pub fn init_console_logging() -> Result<(), InitializationError> {
+    let filter = EnvFilter::try_from_default_env().expect("failed to get RUST_LOG from env");
+    let subscriber = registry()
+        .with(filter)
+        .with(Layer::new().compact().with_ansi(false));
+    tracing::subscriber::set_global_default(subscriber)?;
+    Ok(())
+}
+
 pub fn init_tracing_and_oltp(
     name: impl ToString,
 ) -> Result<(SdkTracerProvider, SdkMeterProvider), InitializationError> {

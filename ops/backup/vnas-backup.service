@@ -1,0 +1,25 @@
+[Unit]
+Description=vNAS datafeed backup to Cloudflare R2
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=vnas-backup
+Group=vnas-backup
+StateDirectory=vnas
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+Environment=VNAS_R2_ROLE=backup
+Environment=VNAS_R2_SPOOL=/var/lib/vnas
+Environment=VNAS_STATS__FETCHER__INTERVAL_SECONDS=15
+Environment=RUST_LOG=warn,datafeed_fetcher=info
+EnvironmentFile=/etc/vnas/backup.env
+ExecStart=/usr/local/bin/datafeed_fetcher
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

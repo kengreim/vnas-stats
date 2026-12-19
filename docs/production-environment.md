@@ -21,7 +21,7 @@ Use the same Git revision for both fetchers and the processor. Coolify backend a
 
 ## Backup fetcher on the separate VM
 
-Create `~/.config/vnas/r2-backup.env` outside the repository with permissions `0600`. Use an **Object Read & Write** key scoped to the private backup bucket. Use the account or jurisdiction S3 endpoint without a bucket path. Both fetchers must use the same endpoint and bucket.
+For Compose, create `~/.config/vnas/r2-backup.env` outside the repository with permissions `0600`. For the [standalone LXC service](datafeed-lxc.md), use `/etc/vnas/backup.env` instead. Use an **Object Read & Write** key scoped to the private backup bucket. Use the account or jurisdiction S3 endpoint without a bucket path. Both fetchers must use the same endpoint and bucket.
 
 ```dotenv
 VNAS_R2_ENDPOINT=https://ACCOUNT_ID.r2.cloudflarestorage.com
@@ -30,7 +30,7 @@ VNAS_R2_ACCESS_KEY_ID=BACKUP_ACCESS_KEY
 VNAS_R2_SECRET_ACCESS_KEY=BACKUP_SECRET
 ```
 
-[Backup Compose](../backend/compose.backup.yaml) supplies `VNAS_R2_ROLE=backup`, a named volume and `VNAS_R2_SPOOL=/var/lib/vnas`, 15-second polling, logging and telemetry settings. Keep production database credentials off this VM. Run one uploader. A seven-day expiration rule on `vnas-polls/v1/` is a starting point. Retain objects longer than the longest expected outage plus recovery time.
+[Backup Compose](../backend/compose.backup.yaml) supplies `VNAS_R2_ROLE=backup`, a named volume and `VNAS_R2_SPOOL=/var/lib/vnas`, 15-second polling and logging settings. The backup logs locally when `OTEL_EXPORTER_OTLP_ENDPOINT` is absent. Keep production database credentials off this VM. Run one uploader. A seven-day expiration rule on `vnas-polls/v1/` is a starting point. Retain objects longer than the longest expected outage plus recovery time.
 
 ## Production fetcher in Coolify
 

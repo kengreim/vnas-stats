@@ -35,9 +35,16 @@ struct FetcherState {
 
 #[tokio::main]
 async fn main() -> Result<(), MainError> {
+    // A standalone backup normally has only journald or Docker logs.
+    let role = std::env::var("VNAS_R2_ROLE");
+    if role.as_deref() == Ok("backup") && std::env::var_os("OTEL_EXPORTER_OTLP_ENDPOINT").is_none()
+    {
+        shared::init_console_logging()?;
+        return ha::run("backup").await.map_err(MainError::Recovery);
+    }
     let (tracer_provider, meter_provider) = init_tracing_and_oltp("datafeed_fetcher")?;
 
-    if let Ok(role) = std::env::var("VNAS_R2_ROLE") {
+    if let Ok(role) = role {
         let result = ha::run(&role).await;
         let _ = tracer_provider.shutdown();
         let _ = meter_provider.shutdown();

@@ -1,6 +1,6 @@
 # Deploy the R2 backup and upgrade Docker on the Coolify server
 
-Use two SSH sessions. **Backup VM** means a separate machine with its own Docker daemon and outbound internet access. **Production** means the Coolify host running the current vNAS PostgreSQL database, processor and fetcher. Keep the backup VM running throughout the work. Expect the site to be stale or unavailable during production downtime.
+Use two SSH sessions. **Backup VM** means a separate guest with outbound internet access, running either Docker Compose or the [standalone LXC service](datafeed-lxc.md). **Production** means the Coolify host running the current vNAS PostgreSQL database, processor and fetcher. Keep the backup guest running throughout the work. Expect the site to be stale or unavailable during production downtime.
 
 **First deployment** — start the backup, stop both old workers, deploy the new processor and primary, verify recovery, then upgrade Docker. If the gateway bug already prevents Coolify deployments, leave the old workers stopped and do the Docker upgrade before deploying the new workers. **Later maintenance** — once both new workers are verified, check steps 1 and 2, set the container variables and SQL helper from step 4, then run steps 6 and 7.
 
@@ -15,6 +15,8 @@ Use two SSH sessions. **Backup VM** means a separate machine with its own Docker
 ## 2. Start and prove coverage on the backup VM
 
 Use a dedicated **private** R2 bucket and two [bucket-scoped S3 keys](https://developers.cloudflare.com/r2/api/tokens/). Give the backup VM **Object Read & Write** and production **Object Read only**. Configure an [expiration rule](https://developers.cloudflare.com/r2/buckets/object-lifecycles/) for `vnas-polls/v1/`, for example seven days. Retain objects longer than the longest expected outage and recovery. They contain controller information.
+
+For a standalone Proxmox LXC, use the [Debian 13 systemd instructions](datafeed-lxc.md) in place of the Compose commands below, then continue with step 3.
 
 On the backup VM, use an up-to-date checkout and Docker Compose v2. Run these commands from the repository root. Create a file outside the repository with the backup key. Do not copy production Postgres credentials to this VM.
 

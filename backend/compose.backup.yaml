@@ -15,9 +15,6 @@ services:
       VNAS_R2_SPOOL: /var/lib/vnas
       VNAS_STATS__FETCHER__INTERVAL_SECONDS: "15"
       RUST_LOG: warn,datafeed_fetcher=info
-      OTEL_SERVICE_NAME: vnas-r2-backup
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://127.0.0.1:4317
-      OTEL_EXPORTER_OTLP_HEADERS: ""
     volumes:
       - spool:/var/lib/vnas
     healthcheck:
