@@ -22,11 +22,11 @@ pub enum ApiError {
     Session(#[from] tower_sessions::session::Error),
     #[error("missing CSRF token")]
     MissingCsrfToken,
-    #[error("invalid CSRF token: {0}")]
-    InvalidCsrfToken(String),
-    #[error("missing PKCE verifier")]
-    MissingPkceVerifier,
-    #[error("transparent")]
+    #[error("invalid CSRF token")]
+    InvalidCsrfToken,
+    #[error("invalid OAuth callback")]
+    InvalidCallback,
+    #[error("OAuth token request failed")]
     TokenRequest(#[from] RequestTokenError<HttpClientError<reqwest::Error>, BasicErrorResponse>),
     #[error(transparent)]
     VatsimDetailsFetch(#[from] reqwest::Error),
@@ -48,25 +48,15 @@ impl IntoResponse for ApiError {
                 ErrorMessage::from((StatusCode::INTERNAL_SERVER_ERROR, "internal server error"))
                     .into_response()
             }
-            ApiError::InvalidCsrfToken(token) => {
-                warn!(token = token, "invalid CSRF token");
+            ApiError::InvalidCsrfToken | ApiError::MissingCsrfToken | ApiError::InvalidCallback => {
                 ErrorMessage::from((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("token {token} is invalid"),
+                    StatusCode::BAD_REQUEST,
+                    "Invalid or expired sign-in. Please sign in again.",
                 ))
                 .into_response()
             }
-            ApiError::MissingCsrfToken => {
-                warn!("missing CSRF token");
-                ErrorMessage::from((StatusCode::BAD_REQUEST, "missing CSRF token")).into_response()
-            }
-            ApiError::MissingPkceVerifier => {
-                warn!("missing PKCE verifier");
-                ErrorMessage::from((StatusCode::INTERNAL_SERVER_ERROR, "missing PKCE verifier"))
-                    .into_response()
-            }
-            ApiError::TokenRequest(e) => {
-                warn!(error = ?e, "failed to request VATSIM Connect token");
+            ApiError::TokenRequest(_) => {
+                warn!("failed to request VATSIM Connect token");
                 ErrorMessage::from((
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "VATSIM Connect access token request failed",

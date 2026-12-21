@@ -6,7 +6,6 @@ use oauth2::{
         BasicTokenResponse,
     },
 };
-use shared::vatsim::OauthEnvironment;
 use sqlx::{Pool, Postgres};
 use std::sync::Arc;
 
@@ -44,8 +43,8 @@ pub struct HttpClients {
 #[derive(Clone)]
 pub struct Oauth {
     pub client: Arc<OauthClient>,
-    pub environment: OauthEnvironment,
-    pub frontend_login_success_url: String,
+    pub user_details_url: String,
+    pub frontend_login_success_url: reqwest::Url,
 }
 
 //

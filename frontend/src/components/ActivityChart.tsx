@@ -6,13 +6,7 @@ import "uplot/dist/uPlot.min.css";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card.tsx";
 import { ActivityTimeSeriesResponse } from "~/bindings.ts";
 
-const activityApiUrl = (start: string, end: string) => {
-  const apiBase = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8080";
-  const base = apiBase.replace(/\/$/, "");
-  return `${base}/v1/activity/timeseries?start=${encodeURIComponent(
-    start,
-  )}&end=${encodeURIComponent(end)}`;
-};
+import { useAuth } from "~/auth/AuthProvider";
 
 type ActivityChartProps = {
   start: string;
@@ -20,20 +14,30 @@ type ActivityChartProps = {
 };
 
 export function ActivityChart(props: ActivityChartProps) {
-  const query = useQuery(() => ({
-    queryKey: ["activity-timeseries", props.start, props.end],
-    queryFn: async (): Promise<ActivityTimeSeriesResponse> => {
-      const resp = await fetch(activityApiUrl(props.start, props.end));
-      if (!resp.ok) {
-        throw new Error(`Failed to load activity stats: ${resp.status}`);
-      }
-      return resp.json();
-    },
-    refetchInterval: 60_000,
-  }));
+  const auth = useAuth();
+  const query = useQuery(() => {
+    const { start, end } = props;
+    const cid = auth.user()?.cid;
+    return {
+      queryKey: ["private", cid, "activity-timeseries", start, end],
+      enabled: cid !== undefined,
+      retry: false,
+      queryFn: async ({ signal }): Promise<ActivityTimeSeriesResponse> => {
+        const resp = await auth.privateRequest(
+          `/v1/activity/timeseries?${new URLSearchParams({ start, end })}`,
+          { signal },
+        );
+        if (!resp.ok) {
+          throw new Error(`Failed to load activity stats: ${resp.status}`);
+        }
+        return resp.json();
+      },
+      refetchInterval: 60_000,
+    };
+  });
 
   const chartData = createMemo(() => {
-    const d = query.data;
+    const d = auth.user() && query.data;
     if (!d) return null;
 
     const timestamps = d.observations.map((ts) => new Date(ts).getTime() / 1000);
@@ -91,8 +95,7 @@ export function ActivityChart(props: ActivityChartProps) {
         <Show when={chartData()}>
           {(data) => (
             <div class="h-[400px] w-full">
-              {/*This is a hack because the uplot chart doesn't seem to resize automatically*/}
-              <SolidUplot opts={opts} data={data()} reflow={true} />
+              <SolidUplot series={opts.series} axes={opts.axes} data={data()} />
             </div>
           )}
         </Show>

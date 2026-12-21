@@ -1,5 +1,6 @@
 #![warn(clippy::pedantic)]
 mod error;
+mod ha;
 
 use crate::error::{EnqueueError, FetchError, MainError};
 use axum::Router;
@@ -34,16 +35,29 @@ struct FetcherState {
 
 #[tokio::main]
 async fn main() -> Result<(), MainError> {
-    let (tracer_provider, meter_provider) = init_tracing_and_oltp("artcc_updater")?;
+    // A standalone backup normally has only journald or Docker logs.
+    let role = std::env::var("VNAS_R2_ROLE");
+    if role.as_deref() == Ok("backup") && std::env::var_os("OTEL_EXPORTER_OTLP_ENDPOINT").is_none()
+    {
+        shared::init_console_logging()?;
+        return ha::run("backup").await.map_err(MainError::Recovery);
+    }
+    let (tracer_provider, meter_provider) = init_tracing_and_oltp("datafeed_fetcher")?;
+
+    if let Ok(role) = role {
+        let result = ha::run(&role).await;
+        let _ = tracer_provider.shutdown();
+        let _ = meter_provider.shutdown();
+        return result.map_err(MainError::Recovery);
+    }
 
     // Set up config
     let config = load_config().unwrap_or_else(|e| {
         error!(error = ?e, "configuration could not be initialized");
         panic!("configuration could not be initialized");
     });
-    info!(name: "config.loaded", config = ?config, "config loaded");
 
-    let db_pool = initialize_db(&config.postgres, true).await?;
+    let db_pool = initialize_db(&config.postgres).await?;
 
     let interval_seconds = config.fetcher.map_or(15, |c| c.interval_seconds);
 
@@ -380,6 +394,9 @@ async fn enqueue_datafeed(
 ) -> Result<(), EnqueueError> {
     let id = Uuid::now_v7();
     let mut tx = pool.begin().await?;
+    if shared::ingestion::lock(&mut tx).await?.0 {
+        return Err(EnqueueError::RecoveryEnabled);
+    }
 
     sqlx::query(
         r"

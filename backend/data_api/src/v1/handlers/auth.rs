@@ -13,9 +13,28 @@ use serde::Deserialize;
 use shared::vatsim;
 use tower_sessions::Session;
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginParams {
+    return_to: Option<String>,
+}
+
+fn destination(frontend: &reqwest::Url, path: Option<&str>) -> reqwest::Url {
+    path.filter(|path| {
+        path.starts_with('/')
+            && !path.starts_with("//")
+            && !path.contains('\\')
+            && !path.chars().any(char::is_control)
+    })
+    .and_then(|path| frontend.join(path).ok())
+    .filter(|url| url.origin() == frontend.origin() && !url.path().contains("/share/"))
+    .unwrap_or_else(|| frontend.clone())
+}
+
 pub async fn login(
     State(oauth): State<Oauth>,
     session: Session,
+    Query(params): Query<LoginParams>,
 ) -> Result<impl IntoResponse, ApiError> {
     let (pkce_challenge, pkce_verifier) = PkceCodeChallenge::new_random_sha256();
 
@@ -26,14 +45,23 @@ pub async fn login(
         .set_pkce_challenge(pkce_challenge)
         .url();
 
-    session::insert_csrf_and_pkce(&session, csrf_token, pkce_verifier).await?;
+    session::begin_login(
+        &session,
+        session::PendingLogin {
+            state: csrf_token.secret().clone(),
+            verifier: pkce_verifier,
+            return_to: params.return_to,
+        },
+    )
+    .await?;
 
     Ok(Redirect::to(auth_url.as_str()))
 }
 
 #[derive(Deserialize)]
 pub struct AuthCallbackParams {
-    code: String,
+    code: Option<String>,
+    error: Option<String>,
     state: String,
 }
 
@@ -43,33 +71,35 @@ pub async fn callback(
     session: Session,
     Query(params): Query<AuthCallbackParams>,
 ) -> Result<impl IntoResponse, ApiError> {
-    // Verify CSRF
-    let stored_csrf = session::remove_csrf_token(&session).await?;
-
-    if stored_csrf.is_none() {
-        return Err(ApiError::MissingCsrfToken);
-    }
-
-    if stored_csrf.unwrap() != params.state {
-        return Err(ApiError::InvalidCsrfToken(params.state));
-    }
-
-    let pkce_verifier = session::remove_pkce_verifier(&session)
+    let login = session::take_login(&session)
         .await?
-        .ok_or(ApiError::MissingPkceVerifier)?;
+        .ok_or(ApiError::MissingCsrfToken)?;
+    if login.state != params.state {
+        return Err(ApiError::InvalidCsrfToken);
+    }
+
+    let url = destination(
+        &oauth.frontend_login_success_url,
+        login.return_to.as_deref(),
+    );
+    let code = match (params.code, params.error.as_deref()) {
+        (None, Some("access_denied")) => return Ok(Redirect::to(url.as_str())),
+        (Some(code), None) if !code.is_empty() => code,
+        _ => return Err(ApiError::InvalidCallback),
+    };
 
     // Exchange code
     let token_result = oauth
         .client
-        .exchange_code(AuthorizationCode::new(params.code))
-        .set_pkce_verifier(pkce_verifier)
+        .exchange_code(AuthorizationCode::new(code))
+        .set_pkce_verifier(login.verifier)
         .request_async(&http_clients.no_redirect)
         .await?;
 
     // Fetch VATSIM user details
     let user_data = vatsim::fetch_user_details(
         &http_clients.standard,
-        oauth.environment,
+        &oauth.user_details_url,
         token_result.access_token().secret(),
     )
     .await?;
@@ -78,15 +108,15 @@ pub async fn callback(
         .cid
         .parse::<u32>()
         .map_err(|_| ApiError::CidParseError(user_data.cid.clone()))?;
+    session.cycle_id().await?;
     session::insert_user(&session, AuthUser { cid }).await?;
 
-    // Redirect to frontend root
-    Ok(Redirect::to(&oauth.frontend_login_success_url))
+    Ok(Redirect::to(url.as_str()))
 }
 
 pub async fn logout(session: Session) -> Result<impl IntoResponse, ApiError> {
-    session.delete().await?;
-    Ok(())
+    session.flush().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn me(session: Session) -> Result<impl IntoResponse, ApiError> {

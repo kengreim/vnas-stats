@@ -45,8 +45,8 @@ where
         r"
         SELECT id, updated_at, payload, created_at
         FROM datafeed_queue
-        ORDER BY updated_at
-        FOR UPDATE SKIP LOCKED
+        ORDER BY updated_at, created_at, id
+        FOR UPDATE
         LIMIT $1
         ",
     )

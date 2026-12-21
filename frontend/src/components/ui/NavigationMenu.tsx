@@ -1,7 +1,7 @@
-import type { JSX, ValidComponent } from "solid-js";
-import { splitProps } from "solid-js";
+import type { JSX, ValidComponent } from "@solidjs/web";
+import { omit } from "solid-js";
 
-import type { PolymorphicProps } from "@kobalte/core";
+import type { PolymorphicProps } from "@kobalte/core/polymorphic";
 import * as NavigationMenuPrimitive from "@kobalte/core/navigation-menu";
 
 import { cn } from "~/libs/cn";
@@ -17,17 +17,17 @@ type NavigationMenuProps<T extends ValidComponent = "ul"> =
 const NavigationMenu = <T extends ValidComponent = "ul">(
   props: PolymorphicProps<T, NavigationMenuProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as NavigationMenuProps, ["class", "children"]);
+  const others = omit(props as NavigationMenuProps, "class", "children");
   return (
     <NavigationMenuPrimitive.Root
       gutter={6}
       class={cn(
         "group/menu flex w-max flex-1 list-none items-center justify-center data-[orientation=vertical]:flex-col [&>li]:w-full",
-        local.class,
+        props.class,
       )}
       {...others}
     >
-      {local.children}
+      {props.children}
       <NavigationMenuViewport />
     </NavigationMenuPrimitive.Root>
   );
@@ -41,12 +41,12 @@ type NavigationMenuTriggerProps<T extends ValidComponent = "button"> =
 const NavigationMenuTrigger = <T extends ValidComponent = "button">(
   props: PolymorphicProps<T, NavigationMenuTriggerProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as NavigationMenuTriggerProps, ["class"]);
+  const others = omit(props as NavigationMenuTriggerProps, "class");
   return (
     <NavigationMenuPrimitive.Trigger
       class={cn(
         "group/trigger inline-flex h-10 w-full items-center justify-center rounded-md bg-background px-4 py-2 text-sm font-medium whitespace-nowrap transition-colors hover:bg-accent hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground focus:outline-none disabled:pointer-events-none disabled:opacity-50 data-[active]:bg-accent/50 data-[expanded]:bg-accent/50",
-        local.class,
+        props.class,
       )}
       {...others}
     />
@@ -77,7 +77,7 @@ type NavigationMenuViewportProps<T extends ValidComponent = "li"> =
 const NavigationMenuViewport = <T extends ValidComponent = "li">(
   props: PolymorphicProps<T, NavigationMenuViewportProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as NavigationMenuViewportProps, ["class"]);
+  const others = omit(props as NavigationMenuViewportProps, "class");
   return (
     <NavigationMenuPrimitive.Viewport
       class={cn(
@@ -85,7 +85,7 @@ const NavigationMenuViewport = <T extends ValidComponent = "li">(
         "pointer-events-none z-[1000] flex h-[var(--kb-navigation-menu-viewport-height)] w-[var(--kb-navigation-menu-viewport-width)] origin-[var(--kb-menu-content-transform-origin)] items-center justify-center overflow-x-clip overflow-y-visible rounded-md border bg-popover opacity-0 shadow-lg data-[expanded]:pointer-events-auto data-[expanded]:rounded-md data-[orientation=vertical]:overflow-x-visible data-[orientation=vertical]:overflow-y-clip",
         // animate
         "animate-content-hide data-[expanded]:animate-content-show transition-[width,height] duration-200 ease-in data-[expanded]:opacity-100 data-[expanded]:ease-out",
-        local.class,
+        props.class,
       )}
       {...others}
     />
@@ -100,7 +100,7 @@ type NavigationMenuContentProps<T extends ValidComponent = "ul"> =
 const NavigationMenuContent = <T extends ValidComponent = "ul">(
   props: PolymorphicProps<T, NavigationMenuContentProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as NavigationMenuContentProps, ["class"]);
+  const others = omit(props as NavigationMenuContentProps, "class");
   return (
     <NavigationMenuPrimitive.Portal>
       <NavigationMenuPrimitive.Content
@@ -117,7 +117,7 @@ const NavigationMenuContent = <T extends ValidComponent = "ul">(
           "data-[orientation=vertical]:data-[motion=from-start]:slide-in-from-top-52 data-[orientation=vertical]:data-[motion=to-end]:slide-out-to-bottom-52",
           //bottom to top
           "data-[orientation=vertical]:data-[motion=from-end]:slide-in-from-bottom-52 data-[orientation=vertical]:data-[motion=to-start]:slide-out-to-bottom-52",
-          local.class,
+          props.class,
         )}
         {...others}
       />
@@ -131,12 +131,12 @@ type NavigationMenuLinkProps<T extends ValidComponent = "a"> =
 const NavigationMenuLink = <T extends ValidComponent = "a">(
   props: PolymorphicProps<T, NavigationMenuLinkProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as NavigationMenuLinkProps, ["class"]);
+  const others = omit(props as NavigationMenuLinkProps, "class");
   return (
     <NavigationMenuPrimitive.Item
       class={cn(
         "block space-y-1 rounded-md p-3 leading-none no-underline transition-colors outline-none select-none hover:text-accent-foreground focus:bg-accent focus:text-accent-foreground",
-        local.class,
+        props.class,
       )}
       {...others}
     />
@@ -149,10 +149,10 @@ type NavigationMenuLabelProps<T extends ValidComponent = "div"> =
 const NavigationMenuLabel = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, NavigationMenuLabelProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as NavigationMenuLabelProps, ["class"]);
+  const others = omit(props as NavigationMenuLabelProps, "class");
   return (
     <NavigationMenuPrimitive.ItemLabel
-      class={cn("text-sm leading-none font-medium", local.class)}
+      class={cn("text-sm leading-none font-medium", props.class)}
       {...others}
     />
   );
@@ -164,10 +164,10 @@ type NavigationMenuDescriptionProps<T extends ValidComponent = "div"> =
 const NavigationMenuDescription = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, NavigationMenuDescriptionProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as NavigationMenuDescriptionProps, ["class"]);
+  const others = omit(props as NavigationMenuDescriptionProps, "class");
   return (
     <NavigationMenuPrimitive.ItemDescription
-      class={cn("text-sm leading-snug text-muted-foreground", local.class)}
+      class={cn("text-sm leading-snug text-muted-foreground", props.class)}
       {...others}
     />
   );

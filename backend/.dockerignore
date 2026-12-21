@@ -2,3 +2,5 @@ target
 .dockerignore
 Fetcher.Dockerfile
 Processor.Dockerfile
+
+.env*

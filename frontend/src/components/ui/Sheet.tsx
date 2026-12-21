@@ -1,5 +1,6 @@
-import type { Component, ComponentProps, JSX, ValidComponent } from "solid-js";
-import { splitProps } from "solid-js";
+import type { ComponentProps, JSX, ValidComponent } from "@solidjs/web";
+import { Component } from "solid-js";
+import { omit } from "solid-js";
 
 import * as SheetPrimitive from "@kobalte/core/dialog";
 import type { PolymorphicProps } from "@kobalte/core/polymorphic";
@@ -26,10 +27,10 @@ const portalVariants = cva("fixed inset-0 z-50 flex", {
 type PortalProps = SheetPrimitive.DialogPortalProps & VariantProps<typeof portalVariants>;
 
 const SheetPortal: Component<PortalProps> = (props) => {
-  const [local, others] = splitProps(props, ["position", "children"]);
+  const others = omit(props, "position", "children");
   return (
     <SheetPrimitive.Portal {...others}>
-      <div class={portalVariants({ position: local.position })}>{local.children}</div>
+      <div class={portalVariants({ position: props.position })}>{props.children}</div>
     </SheetPrimitive.Portal>
   );
 };
@@ -41,12 +42,12 @@ type DialogOverlayProps<T extends ValidComponent = "div"> = SheetPrimitive.Dialo
 const SheetOverlay = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DialogOverlayProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as DialogOverlayProps, ["class"]);
+  const others = omit(props as DialogOverlayProps, "class");
   return (
     <SheetPrimitive.Overlay
       class={cn(
-        "data-[expanded=]:animate-in data-[closed=]:animate-out data-[closed=]:fade-out-0 data-[expanded=]:fade-in-0 fixed inset-0 z-50 bg-black/80",
-        local.class,
+        "fixed inset-0 z-50 bg-black/80 data-[closed=]:animate-out data-[closed=]:fade-out-0 data-[expanded=]:animate-in data-[expanded=]:fade-in-0",
+        props.class,
       )}
       {...others}
     />
@@ -78,23 +79,19 @@ type DialogContentProps<T extends ValidComponent = "div"> = SheetPrimitive.Dialo
 const SheetContent = <T extends ValidComponent = "div">(
   props: PolymorphicProps<T, DialogContentProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as DialogContentProps, [
-    "position",
-    "class",
-    "children",
-  ]);
+  const others = omit(props as DialogContentProps, "position", "class", "children");
   return (
-    <SheetPortal position={local.position}>
+    <SheetPortal position={props.position}>
       <SheetOverlay />
       <SheetPrimitive.Content
         class={cn(
-          sheetVariants({ position: local.position }),
-          local.class,
+          sheetVariants({ position: props.position }),
+          props.class,
           "max-h-screen overflow-y-auto",
         )}
         {...others}
       >
-        {local.children}
+        {props.children}
         <SheetPrimitive.CloseButton class="absolute top-4 right-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:outline-none disabled:pointer-events-none data-[state=open]:bg-secondary">
           <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -117,17 +114,17 @@ const SheetContent = <T extends ValidComponent = "div">(
 };
 
 const SheetHeader: Component<ComponentProps<"div">> = (props) => {
-  const [local, others] = splitProps(props, ["class"]);
+  const others = omit(props, "class");
   return (
-    <div class={cn("flex flex-col space-y-2 text-center sm:text-left", local.class)} {...others} />
+    <div class={cn("flex flex-col space-y-2 text-center sm:text-left", props.class)} {...others} />
   );
 };
 
 const SheetFooter: Component<ComponentProps<"div">> = (props) => {
-  const [local, others] = splitProps(props, ["class"]);
+  const others = omit(props, "class");
   return (
     <div
-      class={cn("flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2", local.class)}
+      class={cn("flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2", props.class)}
       {...others}
     />
   );
@@ -140,10 +137,10 @@ type DialogTitleProps<T extends ValidComponent = "h2"> = SheetPrimitive.DialogTi
 const SheetTitle = <T extends ValidComponent = "h2">(
   props: PolymorphicProps<T, DialogTitleProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as DialogTitleProps, ["class"]);
+  const others = omit(props as DialogTitleProps, "class");
   return (
     <SheetPrimitive.Title
-      class={cn("text-lg font-semibold text-foreground", local.class)}
+      class={cn("text-lg font-semibold text-foreground", props.class)}
       {...others}
     />
   );
@@ -155,10 +152,10 @@ type DialogDescriptionProps<T extends ValidComponent = "p"> =
 const SheetDescription = <T extends ValidComponent = "p">(
   props: PolymorphicProps<T, DialogDescriptionProps<T>>,
 ) => {
-  const [local, others] = splitProps(props as DialogDescriptionProps, ["class"]);
+  const others = omit(props as DialogDescriptionProps, "class");
   return (
     <SheetPrimitive.Description
-      class={cn("text-sm text-muted-foreground", local.class)}
+      class={cn("text-sm text-muted-foreground", props.class)}
       {...others}
     />
   );

@@ -116,13 +116,11 @@ impl From<OauthEnvironment> for OauthEndpoints {
 
 pub async fn fetch_user_details(
     client: &Client,
-    env: OauthEnvironment,
+    user_details_url: &str,
     access_token: impl ToString,
 ) -> Result<VatsimUserData, reqwest::Error> {
-    let endpoints = OauthEndpoints::from(env);
-
     let user_resp = client
-        .get(endpoints.user_details_url)
+        .get(user_details_url)
         .bearer_auth(access_token.to_string())
         .send()
         .await?

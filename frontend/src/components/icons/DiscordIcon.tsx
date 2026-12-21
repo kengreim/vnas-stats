@@ -1,11 +1,12 @@
-import { ComponentProps, splitProps } from "solid-js";
+import type { ComponentProps } from "@solidjs/web";
+import { omit } from "solid-js";
 import { cn } from "~/libs/cn.ts";
 
 export const DiscordIcon = (props: ComponentProps<"svg">) => {
-  const [local, others] = splitProps(props, ["class"]);
+  const others = omit(props, "class");
   return (
     <svg
-      class={cn("h-5 w-5", local.class)}
+      class={cn("h-5 w-5", props.class)}
       role="img"
       viewBox="0 0 16 16"
       aria-hidden="true"

@@ -1,3 +1,6 @@
+mod browser;
+#[cfg(test)]
+mod browser_tests;
 mod state;
 mod v1;
 
@@ -10,7 +13,6 @@ use shared::vatsim::OauthEndpoints;
 use shared::{init_tracing_and_oltp, initialize_db, load_config};
 use std::sync::Arc;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::{Any, CorsLayer};
 use tower_sessions::{ExpiredDeletion, Expiry, SessionManagerLayer};
 use tower_sessions_sqlx_store::PostgresStore;
 use tracing::{error, info, warn};
@@ -26,8 +28,8 @@ async fn main() -> Result<(), anyhow::Error> {
     // }
     let (tracer_provider, meter_provider) = init_tracing_and_oltp("data_api")?;
     let config = load_config()?;
-    info!(name: "config.loaded", config = ?config, "config loaded");
-    let pool = initialize_db(&config.postgres, false).await?;
+    info!(name: "config.loaded", "config loaded");
+    let pool = initialize_db(&config.postgres).await?;
 
     let session_store = PostgresStore::new(pool.clone())
         .with_schema_name("data_api")
@@ -41,18 +43,19 @@ async fn main() -> Result<(), anyhow::Error> {
             .continuously_delete_expired(tokio::time::Duration::from_secs(60)), // Clean every 60s
     );
 
-    let session_layer = SessionManagerLayer::new(session_store)
-        .with_secure(false)
-        .with_same_site(tower_sessions::cookie::SameSite::Lax)
-        .with_expiry(Expiry::OnInactivity(
-            tower_sessions::cookie::time::Duration::days(7),
-        ));
-
     let Some(oauth_config) = config.oauth else {
         error!(name: "config.oauth.loaded", "OAuth client not configured, required for data_api");
         anyhow::bail!("OAuth client not configured, required for data_api");
     };
 
+    let callback = browser::browser_url(&oauth_config.redirect_url)?;
+    let frontend = browser::browser_url(&oauth_config.frontend_login_success_url)?;
+    if let Ok(origin) = std::env::var("VNAS_UNWRAPPED_SHARE_ORIGIN") {
+        anyhow::ensure!(
+            origin.trim_end_matches('/') == frontend.origin().ascii_serialization(),
+            "VNAS_UNWRAPPED_SHARE_ORIGIN must match the configured frontend origin"
+        );
+    }
     let endpoints = OauthEndpoints::from(oauth_config.environment);
 
     let oauth_client = BasicClient::new(ClientId::new(oauth_config.client_id.to_string()))
@@ -70,8 +73,8 @@ async fn main() -> Result<(), anyhow::Error> {
         db: Db { pool },
         oauth: Oauth {
             client: Arc::new(oauth_client),
-            environment: oauth_config.environment,
-            frontend_login_success_url: oauth_config.frontend_login_success_url,
+            user_details_url: endpoints.user_details_url,
+            frontend_login_success_url: frontend,
         },
         http_clients: HttpClients {
             standard: standard_http_client,
@@ -79,19 +82,11 @@ async fn main() -> Result<(), anyhow::Error> {
         },
     };
 
-    let app = Router::new()
-        .route("/health", get(|| async { StatusCode::OK }))
-        .nest("/v1", v1::router(state.clone()))
-        .layer(session_layer)
-        .layer(CompressionLayer::new())
-        .layer(
-            CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods(Any)
-                .allow_headers(Any),
-        )
-        .with_state(state);
+    let app = application(state, session_store, callback.scheme() == "https");
 
+    #[cfg(feature = "unwrapped-preview")]
+    const LISTEN_ADDR: &str = "127.0.0.1:8080";
+    #[cfg(not(feature = "unwrapped-preview"))]
     const LISTEN_ADDR: &str = "0.0.0.0:8080";
     info!("starting server at {LISTEN_ADDR}");
     let listener = tokio::net::TcpListener::bind(LISTEN_ADDR).await?;
@@ -119,4 +114,27 @@ async fn main() -> Result<(), anyhow::Error> {
     }
 
     Ok(res?)
+}
+
+fn application<S: tower_sessions::SessionStore + Clone>(
+    state: state::AppState,
+    session_store: S,
+    secure: bool,
+) -> Router {
+    let cors = browser::cors(&state.oauth.frontend_login_success_url);
+    let session_layer = SessionManagerLayer::new(session_store)
+        .with_secure(secure)
+        .with_http_only(true)
+        .with_same_site(tower_sessions::cookie::SameSite::Lax)
+        .with_expiry(Expiry::OnInactivity(
+            tower_sessions::cookie::time::Duration::days(7),
+        ));
+
+    Router::new()
+        .route("/health", get(|| async { StatusCode::OK }))
+        .nest("/v1", v1::router(state.clone()))
+        .layer(session_layer)
+        .layer(CompressionLayer::new())
+        .layer(cors)
+        .with_state(state)
 }

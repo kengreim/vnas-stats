@@ -1,44 +1,24 @@
-import { createRouter, Outlet, createRootRoute, createRoute } from "@tanstack/solid-router";
-import { Privacy } from "~/components/Privacy.tsx";
-import App from "~/App.tsx";
-import IronMicHistory from "~/IronMicHistory.tsx";
+import { SharedPage } from "./unwrapped/Sharing";
+import { Unwrapped } from "./unwrapped/Unwrapped";
+import { createRouter } from "@solidjs/router";
+import { Privacy } from "./components/Privacy";
+import App from "./App";
+import IronMicHistory from "./IronMicHistory";
 
-const rootRoute = createRootRoute({
-  component: () => <Outlet />,
+export const Router = createRouter({
+  routes: [
+    { path: "/", component: () => <App /> },
+    { path: "/ironmic/:year/:month", component: IronMicHistory },
+    {
+      path: [
+        "/unwrapped",
+        "/unwrapped/:year",
+        "/unwrapped/:year/artccs/:id",
+        "/unwrapped/:year/me",
+      ],
+      component: Unwrapped,
+    },
+    { path: "/unwrapped/:year/share/:token", component: SharedPage },
+    { path: "/privacy", component: Privacy },
+  ],
 });
-
-const indexRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/",
-  component: App,
-});
-
-// const indexRoute = createRoute({
-//   getParentRoute: () => rootRoute,
-//   path: "/",
-//   loader: () => {
-//     throw redirect({ to: "/privacy" });
-//   },
-// });
-
-export const ironMicHistoryRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/ironmic/$year/$month",
-  component: IronMicHistory,
-});
-
-const privacyRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/privacy",
-  component: Privacy,
-});
-
-const routeTree = rootRoute.addChildren([indexRoute, ironMicHistoryRoute, privacyRoute]);
-
-export const router = createRouter({ routeTree });
-
-declare module "@tanstack/solid-router" {
-  interface Register {
-    router: typeof router;
-  }
-}

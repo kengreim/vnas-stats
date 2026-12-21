@@ -1,0 +1,23 @@
+name: vnas-stats-dev
+
+services:
+  postgres:
+    image: postgres:18
+    container_name: vnas-stats-dev-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vnas_stats_dev
+      POSTGRES_USER: vnas_dev
+      POSTGRES_PASSWORD: ${VNAS_DEV_PASSWORD:?Provide the private development env file}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  pg:

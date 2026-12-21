@@ -6,6 +6,8 @@ use thiserror::Error;
 pub enum ProcessorMainError {
     #[error("failed to initialize datafeed processor: {0}")]
     Initialization(#[from] InitializationError),
+    #[error("failed to migrate the shared database: {0}")]
+    Migration(#[from] sqlx::migrate::MigrateError),
     #[error("failed to clear initial backlog of fetched datafeeds")]
     InitialBacklog(#[from] BacklogProcessingError),
     #[error(transparent)]
@@ -16,6 +18,10 @@ pub enum ProcessorMainError {
 
 #[derive(Debug, Error)]
 pub enum BacklogProcessingError {
+    #[error("queue record {0} has a mismatched payload timestamp")]
+    TimestampMismatch(uuid::Uuid),
+    #[error("refusing a new version older than processed history, queue record {0}")]
+    OutOfOrder(uuid::Uuid),
     #[error("query error: {0}")]
     Query(#[from] QueryError),
     #[error("payload processing error: {0}")]

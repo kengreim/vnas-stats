@@ -14,6 +14,8 @@ pub enum FetchError {
 
 #[derive(Debug, Error)]
 pub enum EnqueueError {
+    #[error("R2 recovery is armed, configure VNAS_R2_ROLE=primary")]
+    RecoveryEnabled,
     #[error("database error: {0}")]
     Db(#[from] sqlx::Error),
     #[error("datafeed fetch error: {0}")]
@@ -22,6 +24,8 @@ pub enum EnqueueError {
 
 #[derive(Debug, Error)]
 pub enum MainError {
+    #[error(transparent)]
+    Recovery(anyhow::Error),
     #[error(transparent)]
     Init(#[from] shared::error::InitializationError),
     #[error(transparent)]

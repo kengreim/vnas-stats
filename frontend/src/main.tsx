@@ -1,7 +1,7 @@
-import { render } from "solid-js/web";
-import { RouterProvider } from "@tanstack/solid-router";
+import { AuthProvider } from "./auth/AuthProvider";
+import { render } from "@solidjs/web";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
-import { router } from "./router";
+import { Router } from "./router";
 import "@/app.css";
 
 const queryClient = new QueryClient();
@@ -9,7 +9,9 @@ const queryClient = new QueryClient();
 render(
   () => (
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <AuthProvider>
+        <Router />
+      </AuthProvider>
     </QueryClientProvider>
   ),
   document.getElementById("root") as HTMLElement,

@@ -1,97 +1,67 @@
-# Welcome to React Router!
+# vNAS Stats frontend
 
-A modern, production-ready template for building full-stack React applications using React Router.
+The Solid 2 app uses Vite, Solid Router and TanStack Query. Run these commands from `frontend/` with Node 26 and pnpm 12.29.0.
 
-[![Open in StackBlitz](https://developer.stackblitz.com/img/open_in_stackblitz.svg)](https://stackblitz.com/github/samui-build/react-router-mantine)
-
-Create using `create-react-router`:
-
-```shell
-pnpm create react-router@latest --template samui-build/react-router-mantine
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
-## Features
+Open `http://localhost:5173`. The default development API is `http://localhost:8080`. For a quick check of public rankings without a local API, `pnpm dev-live-api` uses the production API and disables sign-in.
 
-- 🚀 Server-side rendering
-- ⚡️ Hot Module Replacement (HMR)
-- 📦 Asset bundling and optimization
-- 🔄 Data loading and mutations
-- 🔒 TypeScript by default
-- 🎉 [Mantine](https://mantine.dev) for styling
-- 🧰 [Vite Plugin for DevTools Project Settings](https://github.com/ChromeDevTools/vite-plugin-devtools-json)
-- 🧪 Testing with [Vitest](https://vitest.dev/) and [Testing Library](https://testing-library.com/)
-- 👷 GitHub workflow for CI
-- 📖 [React Router docs](https://reactrouter.com/)
+## Sign-in configuration
 
-## Getting Started
+Serve the site and Rust API on the same site with separate origins. Use HTTPS subdomains in production. For local HTTP, use the same loopback hostname on both ports. Mixing `localhost` and `127.0.0.1` breaks the cookie flow.
 
-### Installation
+| Setting | Local example | Production example |
+| --- | --- | --- |
+| Frontend build variable `VITE_API_BASE_URL` | `http://localhost:8080` | `https://api.vnas-stats.com` |
+| API `VNAS_STATS__OAUTH__REDIRECT_URL` | `http://localhost:8080/v1/auth/callback` | `https://api.vnas-stats.com/v1/auth/callback` |
+| API `VNAS_STATS__OAUTH__FRONTEND_LOGIN_SUCCESS_URL` | `http://localhost:5173/` | `https://vnas-stats.com/` |
+| API `VNAS_STATS__OAUTH__ENVIRONMENT` | `Development` | `Live` |
 
-Install the dependencies:
+Register the exact API callback with VATSIM Connect. Set `VNAS_STATS__OAUTH__CLIENT_ID` and `VNAS_STATS__OAUTH__CLIENT_SECRET` on the API only. The API uses the [PostgreSQL sessions table](../backend/shared/migrations/20251217062806_create_sessions_table.sql). Keep all secrets out of Vite variables and the frontend bundle.
 
-```bash
-pnpm install
+The success URL supplies the single trusted browser origin and the default return page. The API stores OAuth state, the PKCE verifier and the requested return path in a server-side session. A successful callback rotates the session ID, stores the CID and returns to the requested frontend page. Cancelling returns to the page without signing in. The host-only cookie uses HttpOnly, SameSite=Lax and a seven-day expiry. HTTPS callbacks also enable Secure.
+
+- The [auth provider](src/auth/AuthProvider.tsx) checks `GET /v1/auth/me` at startup and on focus. A 401 means signed out. Public rankings work independently.
+- Use `RequireAuth` for private views and `useAuth().privateRequest` for requests that need the session cookie. Key personal queries with `["private", cid, ...]` and pass the query's abort signal to the request. Logout, an expired session and account changes clear private queries.
+- Sign out with `POST /v1/auth/logout` from the configured browser origin. Successful logout clears the cookie and returns 204.
+- Leave `VNAS_UNWRAPPED_SHARE_ORIGIN` unset on the API to disable public links. To enable links, follow the [sharing rollout steps](../docs/2026-unwrapped.md) and set it to the exact frontend origin.
+
+## Unwrapped
+
+Open `/unwrapped` for the latest publication or `/unwrapped/2026` for a specific year. Switch to an ARTCC such as `/unwrapped/2026/artccs/ZOA` or sign in for `/unwrapped/2026/me`. With a [local preview API](../docs/2026-unwrapped.md) running, use `VITE_UNWRAPPED_PREVIEW_YEAR=2026 pnpm dev` to inspect an unpublished edition. Only development builds read the preview setting.
+
+On desktop, scroll through the story or pick a section from the navigation bar. The share image follows the active section. On narrower screens, use Back, Next or horizontal swipes. Arrow keys work in both layouts. Each section has a PNG and text version. Open **See all comparisons** to choose a group and preview a comparison image. Personal links are a separate opt-in action for published editions. **Share my Unwrapped** shows the same API-filtered fields as the recipient page. Save the URL when it appears. The owner can change its fields or revoke it later, but a lost URL requires replacement.
+
+## Verification
+
+```sh
+pnpm typecheck
+pnpm peers check
+pnpm exec playwright install chromium --only-shell
+pnpm test
+pnpm build
 ```
 
-### Development
+The browser tests require Chromium system libraries and the Rust toolchain. Playwright starts Vite on port 4173 and a test build of the Rust API on port 4174, both on loopback. The suite uses a local VATSIM stand-in, in-memory sessions and synthetic rankings. The default run requires no live credentials or database and skips the share-link lifecycle test.
 
-Start the development server with HMR:
+Run `pnpm test:postgres` with Docker access to include the lifecycle test and exercise the Rust report routes. The script starts PostgreSQL 18 on a random loopback port, applies the Unwrapped migrations, publishes a minimal older fixture and a full year generated by the Rust processor from synthetic sessions, and stops the container on exit. It never needs a production dump.
 
-```bash
-pnpm run dev
-```
+Run `VNAS_TEST_BUILD=1 pnpm test:postgres published.spec.ts story.spec.ts` to check the production frontend build against those published reports. The API runs on a separate origin and the test server simulates VATSIM sign-in.
 
-Your application will be available at `http://localhost:5173`.
-
-## Building for Production
-
-Create a production build:
-
-```bash
-pnpm run build
-```
+Before rollout, check the registered VATSIM callback and the exact deployed origin in a browser. Start on a historical Iron Mic page, sign in, confirm the CID and return URL, reload and sign out. Verify that a second tab also signs out.
 
 ## Deployment
 
-### Docker Deployment
+Follow the [Unwrapped production guide](../docs/unwrapped-production.md) for the rollout order, API configuration, report publication and rollback.
 
-To build and run using Docker:
+`pnpm build` emits `dist/`. The existing [Cloudflare configuration](wrangler.toml) serves it with an SPA fallback. The production build defaults to `https://api.vnas-stats.com`. Set `VITE_API_BASE_URL` at build time to override it.
 
-```bash
-docker build -t my-app .
+The optional Docker image builds with Node 26 and serves the same static files with nginx on port 8000. This example targets a local API. Set the frontend success URL to `http://localhost:8000/` for that test.
 
-# Run the container
-docker run -p 3000:3000 my-app
+```sh
+docker build --build-arg VITE_API_BASE_URL=http://localhost:8080 -t vnas-stats-frontend .
+docker run --rm -p 127.0.0.1:8000:8000 vnas-stats-frontend
 ```
-
-The containerized application can be deployed to any platform that supports Docker, including:
-
-- AWS ECS
-- Google Cloud Run
-- Azure Container Apps
-- Digital Ocean App Platform
-- Fly.io
-- Railway
-
-### DIY Deployment
-
-If you're familiar with deploying Node applications, the built-in app server is production-ready.
-
-Make sure to deploy the output of `pnpm run build`
-
-```
-├── package.json
-├── package-lock.json (or pnpm-lock.yaml, or bun.lockb)
-├── build/
-│   ├── client/    # Static assets
-│   └── server/    # Server-side code
-```
-
-## Styling
-
-This template comes with [Mantine](https://mantine.dev/) already configured for a simple default starting
-experience. You can use whatever CSS framework you prefer.
-
----
-
-Built with ❤️ using React Router.

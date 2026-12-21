@@ -1,0 +1,8 @@
+# Database backups and temporary R2 download links
+*.dmp
+*.dmp.*
+*.dump
+*.dump.*
+*.sql.gz
+*.sql.zst
+.r2-dump-url

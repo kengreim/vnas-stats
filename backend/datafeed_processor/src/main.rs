@@ -38,22 +38,31 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::time::{Duration, sleep};
 use tokio_util::sync::CancellationToken;
-use tracing::{Instrument, Level, debug, event_enabled, info, info_span, instrument, trace, warn};
+use tracing::{Level, debug, event_enabled, info, instrument, trace, warn};
 use uuid::Uuid;
 
 #[tokio::main]
 async fn main() -> Result<(), ProcessorMainError> {
-    let (tracer_provider, meter_provider) = init_tracing_and_oltp("artcc_updater")?;
+    let (tracer_provider, meter_provider) = init_tracing_and_oltp("datafeed_processor")?;
 
     // Set up config
     let config = load_config().map_err(InitializationError::from)?;
-    info!(name: "config.loaded", config = ?config, "config loaded");
 
-    // Initialize DB
-    let db_pool = initialize_db(&config.postgres, true).await?;
+    // Only this service owns the shared schema. Migrate before starting any tasks.
+    let db_pool = initialize_db(&config.postgres).await?;
+    sqlx::migrate!("../shared/migrations").run(&db_pool).await?;
+
+    // Arm before the very first backlog check, even if the fetcher has
+    // never connected. Once enabled, the fence survives service restarts.
+    if std::env::var("VNAS_R2_ROLE").as_deref() == Ok("primary") {
+        sqlx::query("UPDATE datafeed_ingestion SET enabled=true WHERE NOT enabled")
+            .execute(&db_pool)
+            .await
+            .map_err(BacklogProcessingError::from)?;
+    }
 
     // Arc for state for health check endpoint
-    let last_processed_datafeed = Arc::new(RwLock::new(None));
+    let status = Arc::new(RwLock::new(ProcessorStatus::default()));
 
     // Cancellation token shared across tasks; listener cancels on SIGINT/SIGTERM.
     let shutdown_token = CancellationToken::new();
@@ -61,12 +70,12 @@ async fn main() -> Result<(), ProcessorMainError> {
     // Spawn listener, axum (health check endpoint) and datafeed processor tasks
     let mut signal_handle = tokio::spawn(shutdown_listener(Some(shutdown_token.clone())));
     let mut axum_handle = tokio::spawn(run_health_server(
-        Arc::clone(&last_processed_datafeed),
+        Arc::clone(&status),
         shutdown_token.clone(),
     ));
     let mut processor_handle = tokio::spawn(run_datafeed_processing_loop(
         db_pool,
-        Arc::clone(&last_processed_datafeed),
+        Arc::clone(&status),
         shutdown_token.clone(),
     ));
 
@@ -165,21 +174,22 @@ async fn main() -> Result<(), ProcessorMainError> {
     }
 }
 
-#[derive(Clone)]
-struct AxumState {
-    last_processed_datafeed: Arc<RwLock<Option<DateTime<Utc>>>>,
+#[derive(Default)]
+struct ProcessorStatus {
+    waiting: bool,
+    last_processed: Option<DateTime<Utc>>,
 }
 
+type Status = Arc<RwLock<ProcessorStatus>>;
+
 async fn run_health_server(
-    last_processed_datafeed: Arc<RwLock<Option<DateTime<Utc>>>>,
+    status: Status,
     shutdown: CancellationToken,
 ) -> Result<(), std::io::Error> {
     info!(name: "axum.initialized", "starting axum health server");
     let app = Router::new()
         .route("/health", get(health_check))
-        .with_state(AxumState {
-            last_processed_datafeed,
-        });
+        .with_state(status);
     let listener = TcpListener::bind("127.0.0.1:3000").await?;
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown.cancelled_owned())
@@ -188,9 +198,11 @@ async fn run_health_server(
     Ok(())
 }
 
-async fn health_check(State(state): State<AxumState>) -> impl IntoResponse {
-    let last_processed_datafeed = *state.last_processed_datafeed.read();
-    let msg = if let Some(timestamp) = last_processed_datafeed {
+async fn health_check(State(state): State<Status>) -> impl IntoResponse {
+    let status = state.read();
+    let msg = if status.waiting {
+        "Waiting for primary fetcher reconciliation".into()
+    } else if let Some(timestamp) = status.last_processed {
         format!("Last processed datafeed updated_at: {timestamp}")
     } else {
         "No datafeeds processed yet".into()
@@ -201,18 +213,11 @@ async fn health_check(State(state): State<AxumState>) -> impl IntoResponse {
 
 async fn run_datafeed_processing_loop(
     db_pool: Pool<Postgres>,
-    last_processed_datafeed: Arc<RwLock<Option<DateTime<Utc>>>>,
+    status: Status,
     shutdown: CancellationToken,
 ) -> Result<(), ProcessorMainError> {
     // Initialize metrics
     let metrics = Metrics::default();
-
-    // Process any backlog before listening
-    info!(name: "processing.backlog.started", "starting processing backlog of queued datafeeds");
-    process_pending_datafeeds(&db_pool, &last_processed_datafeed, 25, &metrics)
-        .instrument(info_span!("process_backlog"))
-        .await?;
-    info!(name: "processing.backlog.completed", "completed processing backlog of queued datafeeds");
 
     // Listen for new datafeeds
     let mut listener = PgListener::connect_with(&db_pool)
@@ -224,23 +229,17 @@ async fn run_datafeed_processing_loop(
         .map_err(InitializationError::from)?;
     info!(name:"datafeed_loop.listener.started", "listening for new datafeeds via Postgres NOTIFY");
 
+    // Subscribe before draining. A timer also covers lost notifications
+    // across reconnects and changes to the recovery fence.
     loop {
+        process_pending_datafeeds(&db_pool, &status, 10, &metrics).await?;
         tokio::select! {
-            _ = shutdown.cancelled() => {
-                info!(name: "datafeed_loop.shutdown.received", "shutdown requested, exiting processor loop");
-                break;
-            }
+            _ = shutdown.cancelled() => break,
+            () = sleep(Duration::from_secs(5)) => {},
             recv = listener.recv() => {
-                match recv {
-                    Ok(notification) => {
-                        trace!(name:"datafeed_loop.listener.received", payload = notification.payload(), "received datafeed notification");
-                        // Process pending datafeeds; if this fails, propagate the error after finishing this payload.
-                        process_pending_datafeeds(&db_pool, &last_processed_datafeed, 10, &metrics).await?;
-                    }
-                    Err(e) => {
-                        warn!(name:"datafeed_loop.listener.received", error = ?e, "error receiving Postgres notification");
-                        sleep(Duration::from_secs(1)).await;
-                    }
+                if let Err(e) = recv {
+                    warn!(error = ?e, "error receiving Postgres notification");
+                    sleep(Duration::from_secs(1)).await;
                 }
             }
         }
@@ -249,15 +248,27 @@ async fn run_datafeed_processing_loop(
     Ok(())
 }
 
-#[instrument(skip(pool, last_processed_datafeed, metrics))]
+#[instrument(skip(pool, status, metrics))]
 async fn process_pending_datafeeds(
     pool: &Pool<Postgres>,
-    last_processed_datafeed: &RwLock<Option<DateTime<Utc>>>,
+    status: &RwLock<ProcessorStatus>,
     limit: i64,
     metrics: &Metrics,
 ) -> Result<(), BacklogProcessingError> {
     loop {
         let mut tx = pool.begin().await.map_err(BacklogProcessingError::from)?;
+        if !shared::ingestion::may_process(&mut tx).await? {
+            tx.commit().await?;
+            if !status.read().waiting {
+                status.write().waiting = true;
+                info!("waiting for primary fetcher reconciliation");
+            }
+            break;
+        }
+        if status.read().waiting {
+            status.write().waiting = false;
+            info!("primary ready, resuming queue processing");
+        }
         let messages = fetch_datafeed_batch(&mut *tx, limit).await?;
 
         if messages.is_empty() {
@@ -265,6 +276,10 @@ async fn process_pending_datafeeds(
             break;
         }
 
+        let mut high_water: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT max(updated_at) FROM datafeed_payloads")
+                .fetch_one(&mut *tx)
+                .await?;
         let mut latest = None;
         for message in messages {
             let parsed = serde_json::from_value::<DatafeedRoot>(message.payload.clone());
@@ -276,13 +291,21 @@ async fn process_pending_datafeeds(
                 }
             };
 
+            if datafeed_root.updated_at.timestamp_micros() != message.updated_at.timestamp_micros()
+            {
+                return Err(BacklogProcessingError::TimestampMismatch(message.id));
+            }
             // Upsert payload; if not inserted (already seen), skip session processing.
             let (payload_id, new_payload) =
                 upsert_datafeed_payload(tx.as_mut(), &message, &metrics.datafeeds).await?;
 
             if new_payload {
+                if high_water.is_some_and(|last| message.updated_at < last) {
+                    return Err(BacklogProcessingError::OutOfOrder(message.id));
+                }
+                high_water = Some(message.updated_at);
                 debug!(name: "datafeed.inspected.found_new", updated_at = ?datafeed_root.updated_at, "new datafeed update received");
-                if let Err(e) = process_datafeed_payload(pool, &datafeed_root, metrics).await {
+                if let Err(e) = process_datafeed_payload(&mut tx, &datafeed_root, metrics).await {
                     tx.rollback().await?;
                     return Err(e.into());
                 }
@@ -307,21 +330,19 @@ async fn process_pending_datafeeds(
         }
 
         tx.commit().await.map_err(BacklogProcessingError::from)?;
-        *last_processed_datafeed.write() = latest;
+        status.write().last_processed = latest;
     }
 
     Ok(())
 }
 
-#[instrument(skip(pool, datafeed, metrics))]
+#[instrument(skip(tx, datafeed, metrics))]
 async fn process_datafeed_payload(
-    pool: &Pool<Postgres>,
+    tx: &mut sqlx::Transaction<'_, Postgres>,
     datafeed: &DatafeedRoot,
     metrics: &Metrics,
 ) -> Result<(), PayloadProcessingError> {
-    let mut tx = pool.begin().await?;
-
-    let mut existing_state = load_active_state(&mut tx).await?;
+    let mut existing_state = load_active_state(tx).await?;
     let ActiveState {
         active_by_cid: existing_active_by_cid,
         active_callsign_sessions: existing_active_callsign_sessions,
@@ -470,7 +491,7 @@ async fn process_datafeed_payload(
 
     if !close_controller_session_ids.is_empty() {
         let _ = complete_controller_sessions(
-            &mut *tx,
+            &mut **tx,
             &close_controller_session_ids,
             datafeed.updated_at,
         )
@@ -516,7 +537,7 @@ async fn process_datafeed_payload(
                 cid,
             } => {
                 let (callsign_session_id, callsign_created) = ensure_callsign_session(
-                    &mut tx,
+                    tx,
                     existing_active_callsign_sessions_map,
                     callsign_key,
                     datafeed.updated_at,
@@ -527,7 +548,7 @@ async fn process_datafeed_payload(
                 }
 
                 let (position_session_id, position_created) = ensure_position_session(
-                    &mut tx,
+                    tx,
                     existing_active_position_sessions,
                     position_id,
                     datafeed.updated_at,
@@ -557,7 +578,7 @@ async fn process_datafeed_payload(
     trace!(name: "datafeed.processed.controllers.completed", "completed processing controller sessions");
 
     let closed_callsign_session_ids = finalize_callsign_sessions(
-        &mut tx,
+        tx,
         existing_active_callsign_sessions,
         &active_callsign_ids,
         datafeed.updated_at,
@@ -566,7 +587,7 @@ async fn process_datafeed_payload(
     trace!(name: "datafeed.processed.callsigns.completed", "completed processing callsign sessions");
 
     let closed_position_session_ids = finalize_position_sessions(
-        &mut tx,
+        tx,
         existing_active_position_sessions,
         &active_position_ids,
         datafeed.updated_at,
@@ -583,12 +604,10 @@ async fn process_datafeed_payload(
     )
     .await?;
 
-    tx.commit().await?;
-
     // Note: this function will only return if log level is DEBUG or TRACE, otherwise it returns
     // immediately
     debug_log_sessions_changes(
-        pool,
+        tx,
         &controller_actions,
         &new_callsign_session_ids,
         &new_position_session_ids,
@@ -614,3 +633,6 @@ async fn process_datafeed_payload(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod recovery_test;
