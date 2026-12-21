@@ -90,6 +90,8 @@ RUST_LOG=warn
 
 Use `Api.Dockerfile`. Keep the VATSIM Connect credentials on the API only. Use the registered callback URL and the numeric live client ID.
 
+About the data needs [read access to the ingestion, recovery and session tables](launch-2026.md#2-deploy-the-existing-api-application-in-coolify). It requires no additional environment variables.
+
 ```dotenv
 VNAS_STATS__POSTGRES__CONNECTION_STRING=postgres://USER:PASSWORD@HOST:5432/DATABASE
 VNAS_STATS__OAUTH__CLIENT_ID=YOUR_NUMERIC_CLIENT_ID

@@ -4,11 +4,12 @@ use crate::v1::error::ApiError;
 use crate::v1::extractors::metadata::DatafeedMetadata;
 use crate::v1::extractors::params::{MaxDurationInterval, OneMonth, OneYear};
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
+use axum::http::header;
 use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::cmp;
 
 #[derive(Serialize, specta::Type)]
@@ -31,18 +32,34 @@ struct CallsignDurationStats {
     pub is_active: Option<bool>,
 }
 
+pub async fn get_iron_mic_months(State(db): State<Db>) -> Result<impl IntoResponse, ApiError> {
+    let months = queries::get_iron_mic_months(&db.pool).await?;
+    Ok((
+        [(header::CACHE_CONTROL, "public, max-age=300")],
+        Json(months),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StandingsOptions {
+    #[serde(default)]
+    by_category: bool,
+}
+
 /// On success, returns a [`axum::response::Response`] with [`StatusCode::OK`] and [`IronMicResponse`] as JSON
 pub async fn get_iron_mic_stats(
     State(db): State<Db>,
     meta: DatafeedMetadata,
     interval: MaxDurationInterval<OneYear>,
+    Query(options): Query<StandingsOptions>,
 ) -> Result<impl IntoResponse, ApiError> {
     let stats = queries::get_iron_mic_stats(
         &db.pool,
         interval.start,
         interval.end,
         meta.requested_at,
-        150,
+        options.by_category,
     )
     .await?;
 

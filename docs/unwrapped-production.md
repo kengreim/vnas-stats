@@ -1,5 +1,7 @@
 # Deploy vNAS Unwrapped to production
 
+Already completed the R2 cutover? Use the [2026 launch checklist](launch-2026.md) for the API, About the data, standalone generator and Cloudflare deployment.
+
 Use this runbook for the existing vNAS Stats installation. It assumes the main site is `https://vnas-stats.com`, Coolify serves the API at `https://api.vnas-stats.com`, and the collector already writes to PostgreSQL. Confirm those hosts against your live configuration, especially if the canonical site uses `www`. Run shell commands from the repository root in Bash unless indicated otherwise.
 
 **Launch in December with live year-to-date reports.** Deploy the processor migration, API, frontend and standalone generator. Run `/usr/local/bin/unwrapped_processor --year 2026 --publish` in the generator application and schedule that same command daily. Each successful advance updates the public vNAS and ARTCC reviews, private controller reviews and existing share links together. No redeploy is needed for data updates.
@@ -62,7 +64,7 @@ Use the existing services and [Dockerfile build settings](https://coolify.io/doc
 | Feed fetcher | `Fetcher.Dockerfile` | Connects and collects feeds |
 | ARTCC updater, if deployed | `ArtccUpdater.Dockerfile` | Connects and serves directory updates |
 | Rust API | `Api.Dockerfile` | Connects without migrating. Exposes HTTP on container port 8080 |
-| Unwrapped generator | [`Unwrapped.Dockerfile`](../backend/Unwrapped.Dockerfile) | Stays idle. Each scheduled or manual command connects and writes one unpublished report. |
+| Unwrapped generator | [`Unwrapped.Dockerfile`](../backend/Unwrapped.Dockerfile) | Stays idle. Each command generates a private candidate or publishes with `--publish`. |
 
 **Before restarting services**, check log handling. The ARTCC updater and older feed workers log their loaded configuration at INFO. Use `RUST_LOG=warn` as a conservative launch setting on these services and the API until sensitive fields are redacted. Confirm the effective filter and check your log and telemetry sinks. Keep OAuth credentials on the API only. If prior logs contain credentials, restrict access and rotate the affected secrets.
 

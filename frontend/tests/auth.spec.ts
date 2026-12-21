@@ -11,6 +11,11 @@ test.afterEach(async ({ page }) => {
 });
 
 test.beforeEach(async ({ page }) => {
+  await page.route(api + "/v1/callsigns/months", (route) => route.fulfill({ json: ["2026-01"] }));
+  await page.route(api + "/v1/collection/status", (route) =>
+    route.fulfill({ json: { state: "current" } }),
+  );
+  await page.route(api + "/v1/unwrapped/years", (route) => route.fulfill({ json: [] }));
   await page.route(api + "/v1/callsigns/top?*", async (route) => {
     expect(await route.request().headerValue("cookie")).toBeNull();
     const params = new URL(route.request().url()).searchParams;
@@ -81,10 +86,11 @@ test("live rankings stay public and session failures can be retried", async ({ p
   );
   await page.goto("/");
   await expect(page.getByText(/Refreshing in/)).toBeVisible();
+  await page.getByRole("button", { name: "Center", exact: true }).click();
   await expect(page.getByText("OAK_CTR")).toBeVisible();
   await page.getByRole("button", { name: "Retry sign-in" }).click();
   await expect(page.getByRole("button", login)).toBeVisible();
-  await page.getByRole("link", { name: "Jan 2026" }).click();
+  await page.getByLabel("Iron Mic month").selectOption("2026-01");
   await expect(page.getByRole("heading", { name: "Iron Mic: January 2026" })).toBeVisible();
   await page.getByRole("link", { name: "Privacy Policy" }).click();
   await expect(page.getByRole("heading", { name: "vNAS Stats Privacy Policy" })).toBeVisible();
@@ -133,6 +139,9 @@ test("only the frontend can read private data or submit logout", async ({ reques
     ).headers();
   for (const route of [
     "/v1/callsigns/top",
+    "/v1/callsigns/months",
+    "/v1/collection/status",
+    "/v1/collection/history",
     "/v1/unwrapped/years",
     "/v1/unwrapped/2026/vnas",
     "/v1/unwrapped/2026/artccs/ZOA",

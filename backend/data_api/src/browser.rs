@@ -48,7 +48,12 @@ pub fn cors(frontend: &Url) -> CorsLayer {
             let path = parts.uri.path();
             if matches!(
                 path,
-                "/health" | "/v1/callsigns/top" | "/v1/unwrapped/years"
+                "/health"
+                    | "/v1/callsigns/top"
+                    | "/v1/callsigns/months"
+                    | "/v1/collection/status"
+                    | "/v1/collection/history"
+                    | "/v1/unwrapped/years"
             ) {
                 return true;
             }
