@@ -1,4 +1,5 @@
 mod api_models;
+mod collection;
 mod db;
 mod error;
 mod extractors;

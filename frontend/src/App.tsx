@@ -1,199 +1,196 @@
 import { createMemo, createSignal, For, Show, onSettled } from "solid-js";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
-
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/Table";
-import { cn } from "~/libs/cn.ts";
-import { useIronMicStatsQuery } from "~/queries/iron-mic";
-import { Layout } from "~/components/layout/Layout.tsx";
+import type { IronMicResponse } from "~/bindings";
+import { Layout } from "~/components/layout/Layout";
+import { useIronMicStatsQuery, REFRESH_MS } from "~/queries/iron-mic";
+import { useCollectionStatus } from "~/queries/collection";
+import { MonthPicker } from "~/iron-mic/MonthPicker";
+import { SeasonBanner, seasonYear } from "~/iron-mic/SeasonBanner";
+import "./iron-mic/iron-mic.css";
 
 dayjs.extend(utc);
 
-type CategoryKey = "ground" | "tower" | "tracon" | "center";
-
-const CATEGORY_SUFFIXES: Record<CategoryKey, string[]> = {
-  ground: ["GND"],
-  tower: ["TWR"],
-  tracon: ["APP", "DEP"],
-  center: ["CTR"],
-};
-
-const CATEGORY_LABELS: Record<CategoryKey, string> = {
-  ground: "Ground (GND)",
-  tower: "Tower (TWR)",
-  tracon: "Tracon (APP/DEP)",
-  center: "Center (CTR)",
-};
-
-type LeaderboardItem = {
-  prefix: string;
-  suffix: string;
-  duration: number;
-  uptimePercent: number;
-  isActive: boolean | null;
-};
-
-const REFRESH_MS = 60_000;
+const categories = [
+  { name: "Ground", suffixes: ["GND"] },
+  { name: "Tower", suffixes: ["TWR"] },
+  { name: "TRACON", suffixes: ["APP", "DEP"] },
+  { name: "Center", suffixes: ["CTR"] },
+];
 
 export default function App(props: { month?: string }) {
   const [now, setNow] = createSignal(Date.now());
-  const monthStart = createMemo(() =>
-    dayjs
-      .utc(props.month ?? now())
-      .startOf("month")
-      .toISOString(),
-  );
-  const end = () => dayjs.utc(monthStart()).add(1, "month").toISOString();
-  const live = !("month" in props);
-  const query = useIronMicStatsQuery(monthStart, end, {
-    refetchInterval: live ? REFRESH_MS : false,
-  });
-
   onSettled(() => {
-    if (!live) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   });
-
+  const current = createMemo(() => dayjs.utc(now()).format("YYYY-MM"));
+  const month = createMemo(() => props.month?.slice(0, 7) ?? current());
+  const live = createMemo(() => month() === current());
+  const start = createMemo(() => dayjs.utc(month()).startOf("month"));
+  const season = createMemo(() => (live() ? seasonYear(current()) : null));
+  const query = useIronMicStatsQuery(
+    () => start().toISOString(),
+    () => start().add(1, "month").toISOString(),
+    live,
+  );
+  const status = useCollectionStatus(live);
+  const feed = () => (live() && status.isSuccess ? status.data : undefined);
+  const currentFeed = () => feed()?.state === "current" && !query.error;
   const countdown = () => {
     const elapsed = Math.max(0, now() - query.dataUpdatedAt);
     return Math.max(0, Math.ceil((REFRESH_MS - elapsed) / 1000));
   };
-  const leaderboard = createMemo(() => {
-    const data = query.data;
-    const next: Record<CategoryKey, LeaderboardItem[]> = {
-      ground: [],
-      tower: [],
-      tracon: [],
-      center: [],
-    };
-    if (!data) return next;
-    const elapsed = Math.max(data.actualElapsedDurationSeconds, 1);
-    for (const cs of data.callsigns) {
-      const suffix = cs.suffix.toUpperCase();
-      const uptimePercent = (cs.durationSeconds / elapsed) * 100;
-      const item: LeaderboardItem = {
-        prefix: cs.prefix,
-        suffix,
-        duration: cs.durationSeconds,
-        uptimePercent,
-        isActive: cs.isActive,
-      };
-      (Object.keys(CATEGORY_SUFFIXES) as CategoryKey[]).forEach((key) => {
-        if (CATEGORY_SUFFIXES[key].includes(suffix)) {
-          next[key].push(item);
-        }
-      });
-    }
-    (Object.keys(next) as CategoryKey[]).forEach((key) => {
-      next[key].sort((a, b) => b.duration - a.duration);
-      next[key] = next[key].slice(0, 25);
-    });
-    return next;
-  });
 
   return (
     <Layout>
-      <div class="flex-1 overflow-y-auto px-6 py-6">
-        <Show when={query.data}>
-          {(data) => (
-            <div class="mb-4">
-              <h1 class="text-2xl font-semibold">
-                Iron Mic: {dayjs.utc(data().start).format("MMMM YYYY")}
-              </h1>
-              <p class="text-sm text-muted-foreground">
-                {formatDateUtc(data().start)} → {formatDateUtc(data().end)}
-                {!props.month && (
-                  <>
-                    {" "}
-                    · Refreshing in{" "}
-                    <span class="font-semibold text-foreground">{countdown()}s</span>
-                  </>
-                )}
-              </p>
-            </div>
-          )}
+      <div class="iron-mic site-width">
+        <Show keyed when={season()}>
+          {(year) => <SeasonBanner year={year} />}
         </Show>
-        <div class="flex flex-col gap-6">
-          <Show when={query.error}>
-            {(err) => <p class="text-destructive">Error: {(err() as Error).message}</p>}
-          </Show>
-          <div class="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
-            <For each={["ground", "tower", "tracon", "center"] as CategoryKey[]}>
-              {(key) => (
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{CATEGORY_LABELS[key]}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <Table class="table-auto font-mono text-sm">
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>#</TableHead>
-                          <TableHead>Callsign</TableHead>
-                          <TableHead class="text-right">Duration</TableHead>
-                          <TableHead class="text-right">Uptime %</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody class="text-xs 2xl:text-sm">
-                        <For each={leaderboard()[key]}>
-                          {(item, index) => (
-                            <TableRow>
-                              <TableCell class="py-1">{index() + 1}</TableCell>
-                              <TableCell class="py-1">
-                                <div
-                                  class={cn("w-fit rounded-md px-2 py-1", {
-                                    "bg-emerald-700 font-bold text-primary-foreground":
-                                      !props.month && item.isActive,
-                                    "bg-muted text-foreground": props.month || !item.isActive,
-                                  })}
-                                >
-                                  {item.prefix}_{item.suffix}
-                                </div>
-                              </TableCell>
-                              <TableCell class="py-1 text-right">
-                                {formatDuration(item.duration)}
-                              </TableCell>
-                              <TableCell class="py-1 text-right">
-                                {item.uptimePercent.toFixed(1)}%
-                              </TableCell>
-                            </TableRow>
-                          )}
-                        </For>
-                        <Show when={leaderboard()[key].length === 0}>
-                          <TableRow>
-                            <TableCell class="py-4 text-sm text-muted-foreground" colspan={4}>
-                              No data for this window.
-                            </TableCell>
-                          </TableRow>
-                        </Show>
-                      </TableBody>
-                    </Table>
-                  </CardContent>
-                </Card>
-              )}
-            </For>
+        <div class="row">
+          <div class="title">
+            <h1 aria-label={`Iron Mic: ${start().format("MMMM YYYY")}`}>Iron Mic</h1>
+            <Show when={currentFeed()}>
+              <span class="live">
+                <i />
+                LIVE
+              </span>
+            </Show>
           </div>
+          <div class="controls">
+            <div class="legend">
+              <Show when={currentFeed()}>
+                <span>
+                  <i />
+                  Staffed now
+                </span>
+              </Show>
+              <Show when={live()} fallback={<a href="/">Current month</a>}>
+                <Show when={!query.error && query.dataUpdatedAt}>
+                  <span>Refreshing in {countdown()}s</span>
+                </Show>
+              </Show>
+            </div>
+            <MonthPicker month={month()} current={current()} />
+          </div>
+        </div>
+        <Show when={live() && !status.isPending && !currentFeed() && !query.error}>
+          <div class="warning" role="status">
+            <strong>{status.isError ? "Feed status unavailable." : "Updates delayed."}</strong>{" "}
+            <Show when={feed()?.lastProcessed}>
+              {(time) => (
+                <>Last poll processed {dayjs.utc(time()).format("MMM D, HH:mm:ss [UTC]")}. </>
+              )}
+            </Show>
+            <a href="/about#status">Check data status</a>
+          </div>
+        </Show>
+        <Show when={query.error}>
+          <div class="warning" role="alert">
+            Unable to refresh the standings.{" "}
+            <button onClick={() => void query.refetch()}>Try again</button>
+          </div>
+        </Show>
+        <Show when={query.isPending}>
+          <p role="status">Loading standings…</p>
+        </Show>
+        <Show when={query.dataUpdatedAt > 0 && query.data}>
+          {(data) => <Standings data={data()} showStaffing={currentFeed()} />}
+        </Show>
+        <div class="foot">
+          <span>
+            Ranked by staffed time{" "}
+            {live()
+              ? "since " + start().format("MMMM D, 00:00 [UTC]")
+              : "in " + start().format("MMMM YYYY [UTC]")}
+          </span>
+          <a href="/about">About the data</a>
         </div>
       </div>
     </Layout>
   );
 }
 
-function formatDuration(seconds: number): string {
-  const hrs = Math.floor(seconds / 3600);
-  const mins = String(Math.floor((seconds % 3600) / 60)).padStart(2, "0");
-  return `${hrs}h ${mins}m`;
+function Standings(props: { data: IronMicResponse; showStaffing: boolean }) {
+  const [selected, select] = createSignal(categories[0]);
+  const elapsed = () => Math.max(props.data.actualElapsedDurationSeconds, 1);
+  return (
+    <>
+      <div class="categories" role="group" aria-label="Position type">
+        <For each={categories}>
+          {(group) => (
+            <button
+              aria-pressed={selected() === group ? "true" : "false"}
+              onClick={() => select(group)}
+            >
+              {group.name}
+            </button>
+          )}
+        </For>
+      </div>
+      <div class="boards">
+        <For each={categories}>
+          {(group) => {
+            const rows = createMemo(() =>
+              props.data.callsigns
+                .filter((cs) => group.suffixes.includes(cs.suffix.toUpperCase()))
+                .slice(0, 25),
+            );
+            return (
+              <article class={selected() === group ? "selected" : ""}>
+                <h2>
+                  {group.name} <span>{group.suffixes.join("/")}</span>
+                </h2>
+                <table aria-label={group.name + " standings"}>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Callsign</th>
+                      <th>Time</th>
+                      <th>Uptime</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For
+                      each={rows()}
+                      fallback={
+                        <tr>
+                          <td class="empty" colspan={4}>
+                            No recorded time this month.
+                          </td>
+                        </tr>
+                      }
+                    >
+                      {(item, i) => {
+                        const online = () => props.showStaffing && item.isActive;
+                        return (
+                          <tr class={online() ? "staffed" : ""}>
+                            <td>{i() + 1}</td>
+                            <td>
+                              <Show when={online()}>
+                                <span class="sr-only">Staffed now </span>
+                              </Show>
+                              {item.prefix}_{item.suffix}
+                            </td>
+                            <td>{formatDuration(item.durationSeconds)}</td>
+                            <td>{((100 * item.durationSeconds) / elapsed()).toFixed(1)}%</td>
+                          </tr>
+                        );
+                      }}
+                    </For>
+                  </tbody>
+                </table>
+              </article>
+            );
+          }}
+        </For>
+      </div>
+    </>
+  );
 }
 
-function formatDateUtc(value: string): string {
-  return dayjs.utc(value).format("YYYY-MM-DD HH:mm[Z]");
+function formatDuration(seconds: number) {
+  const mins = Math.floor(seconds / 60);
+  return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m`;
 }

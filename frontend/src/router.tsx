@@ -1,3 +1,4 @@
+import { AboutData } from "./about/AboutData";
 import { SharedPage } from "./unwrapped/Sharing";
 import { Unwrapped } from "./unwrapped/Unwrapped";
 import { createRouter } from "@solidjs/router";
@@ -19,6 +20,7 @@ export const Router = createRouter({
       component: Unwrapped,
     },
     { path: "/unwrapped/:year/share/:token", component: SharedPage },
+    { path: ["/about", "/collection"], component: AboutData },
     { path: "/privacy", component: Privacy },
   ],
 });

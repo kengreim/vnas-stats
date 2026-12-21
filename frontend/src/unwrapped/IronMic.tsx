@@ -77,7 +77,13 @@ function AnnualStandings(props: { recap: IronMic; elapsed: number }) {
   );
 }
 
-export function IronMicRecap(props: { recap: IronMic; id?: string; year: number; cutoff: string }) {
+export function IronMicRecap(props: {
+  recap: IronMic;
+  id?: string;
+  year: number;
+  cutoff: string;
+  monthlyLinks?: boolean;
+}) {
   const { recap, id, year, cutoff } = props;
   const { months, completedMonths, annual } = recap;
   const wins = months.slice(0, completedMonths).flat().length;
@@ -122,7 +128,14 @@ export function IronMicRecap(props: { recap: IronMic; id?: string; year: number;
               <Show when={!id || rows.length}>
                 <li class={i() === completedMonths ? "uw-mic-open" : undefined}>
                   <h4>
-                    {month(i())}
+                    <Show when={props.monthlyLinks && rows.length} fallback={month(i())}>
+                      <a
+                        href={`/ironmic/${year}/${i() + 1}`}
+                        aria-label={`View ${month(i())} ${year} Iron Mic standings`}
+                      >
+                        {month(i())}
+                      </a>
+                    </Show>
                     {i() === completedMonths && " · In progress"}
                   </h4>
                   <Show when={rows.length} fallback={<p>No qualifying callsigns</p>}>

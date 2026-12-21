@@ -5,11 +5,13 @@ export const Footer = () => {
   const year = new Date().getUTCFullYear();
 
   return (
-    <footer class="mt-8 border-t border-border bg-secondary px-6 py-4 text-sm text-muted-foreground">
-      <div class="mx-auto flex max-w-6xl flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div>
+    <footer class="site-footer">
+      <div class="site-width flex flex-wrap items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-4">
           <span>vNAS Stats © {year}</span>
-          <span class="no- mx-2 font-extrabold select-none">&middot;</span>
+          <a href="/about" class="hover:underline">
+            About the data
+          </a>
           <a href="/privacy" class="transition-colors hover:text-primary">
             Privacy Policy
           </a>

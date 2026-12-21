@@ -131,7 +131,7 @@ function CopyLink(props: { path: string }) {
   );
 }
 
-export function StoryView(props: ParentProps<{ story: Story }>) {
+export function StoryView(props: ParentProps<{ story: Story; monthlyLinks?: boolean }>) {
   const story = props.story;
   const { chapters, personal } = story;
   const [index, setIndex] = createSignal(0);
@@ -224,8 +224,7 @@ export function StoryView(props: ParentProps<{ story: Story }>) {
       window.removeEventListener("resize", resize);
     };
   });
-  function Narrative(props: { chapter: Chapter }) {
-    const { chapter } = props;
+  function Narrative({ chapter }: { chapter: Chapter }) {
     return (
       <div class="uw-copy">
         <div class="uw-eyebrow">
@@ -287,7 +286,14 @@ export function StoryView(props: ParentProps<{ story: Story }>) {
           {(chart) => <Visual chart={chart} year={year} cutoff={story.cutoff} />}
         </Show>
         <Show keyed when={chapter.ironMic}>
-          {(mic) => <IronMicRecap {...mic} year={year} cutoff={story.cutoff} />}
+          {(mic) => (
+            <IronMicRecap
+              {...mic}
+              year={year}
+              cutoff={story.cutoff}
+              monthlyLinks={props.monthlyLinks}
+            />
+          )}
         </Show>
         <Show
           when={

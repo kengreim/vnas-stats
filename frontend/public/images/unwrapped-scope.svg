@@ -1,0 +1,8 @@
+<svg viewBox="0 0 760 173" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<g fill="none" stroke="#4d6689" stroke-width="1.2">
+<path d="M0 113L153 59 282 96 388 36 479 59 546 36 650 115 790 87M282 96L312 161 462 136 479 59M462 136L558 188M650 115L630 190M546 36L560 -7M388 36L399 -6M153 59L185 -8M719 -6L681 44 759 77"/>
+<path d="M152 15L420 142 617 44 756 58M320 0L420 142 514 190M576 0L617 44 562 182M681 44L630 190M420 142L234 180" stroke-dasharray="6 6" stroke="#365078"/>
+<path d="M420 138l4 7h-8zM617 40l4 7h-8zM343 58l4 7h-8zM566 168l4 7h-8zM477 110l4 7h-8zM285 91l4 7h-8z" stroke="#88adca"/>
+</g>
+<g fill="#a8d6e9" font-family="monospace" font-size="12"><path stroke="#a8d6e9" fill="none" d="M335 119l5 -5 5 5-5 5zM333 119h14m-7 -4v8M345 115L376 83M345 115L389 140"/><text x="380" y="72">SWA821<tspan x="380" dy="13">330C</tspan><tspan x="380" dy="13">452 438</tspan></text><path d="M330 113h3v3h-3zM322 109h3v3h-3zM314 105h3v3h-3z" opacity=".6"/></g>
+<g fill="#fff340" font-size="13" font-family="monospace"><path d="M663 94h3v3h-3zM672 91h3v3h-3zM681 88h3v3h-3z" opacity=".6"/><path stroke="#fff340" d="M646 100l6 -5 6 5-6 5zM644 100h16m-8 -5v10M646 96L612 62M646 102L596 120" fill="none"/><text x="552" y="30">UAL426<tspan x="552" dy="14">340C</tspan><tspan x="552" dy="14">613 462</tspan><tspan x="552" dy="14">KSFO</tspan></text></g></svg>

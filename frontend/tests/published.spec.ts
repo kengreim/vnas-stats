@@ -65,6 +65,10 @@ test("published vNAS and ARTCC stories include the preview features without priv
   );
   await expect(page.locator(".uw-mic-podium .uw-uptime")).toHaveCount(12);
   await expect(page.locator(".uw-mic-calendar > li")).toHaveCount(12);
+  await expect(page.locator(".uw-mic-calendar h4 a").first()).toHaveAttribute(
+    "href",
+    "/ironmic/2027/1",
+  );
   await expect(page.locator(".uw-mic-calendar .uw-uptime")).toHaveCount(48);
   await page.getByLabel("Recap", { exact: true }).selectOption("artccs/ZSE");
   await expect(page.locator(".uw-mic-local")).toContainText("48 monthly wins");

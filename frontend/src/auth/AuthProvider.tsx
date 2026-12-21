@@ -160,7 +160,7 @@ export function AuthControl() {
             when={auth.user()}
             fallback={
               <button class={action} onClick={auth.login} aria-label="Sign in with VATSIM">
-                Sign in<span class="hidden sm:inline"> with VATSIM</span>
+                Sign in with VATSIM
               </button>
             }
           >

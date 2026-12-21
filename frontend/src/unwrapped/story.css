@@ -6,10 +6,10 @@
   }
 }
 
-/* The site header is h-16 with a 1px border. Standalone stories have no picker. */
+/* The standalone feedback preview keeps its original header height. */
 .uw-page,
 .uw-story {
-  --site-header-height: calc(4rem + 1px);
+  --site-header-height: var(--header-height, calc(4rem + 1px));
 }
 .uw-page {
   --picker-height: 4rem;
@@ -867,6 +867,10 @@
 .uw-mic-calendar > li {
   padding: 0.875rem 0;
   border-bottom: 1px solid var(--rule);
+}
+.uw-mic-calendar h4 a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .uw-mic-calendar h4 {
   font-weight: 800;

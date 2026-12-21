@@ -16,7 +16,7 @@ pub async fn get_iron_mic_stats(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
     now: DateTime<Utc>,
-    limit: i64,
+    by_category: bool,
 ) -> Result<Vec<CallsignDurationStatsRecord>, QueryError> {
     if end <= start {
         return Err(QueryError::IllegalArgs(format!(
@@ -24,19 +24,62 @@ pub async fn get_iron_mic_stats(
         )));
     }
 
-    Ok(iron_mic::standings(pool, start, end, now, Some(limit)).await?)
+    // Preserve the original global top 150 for existing API clients.
+    let limit = (!by_category).then_some(150);
+    let mut rows = iron_mic::standings(pool, start, end, now, limit).await?;
+    if by_category {
+        // The shared query already sorts by duration, prefix and suffix.
+        let mut counts = [0; 4];
+        rows.retain(|row| {
+            let group = match row.suffix.to_ascii_uppercase().as_str() {
+                "GND" => 0,
+                "TWR" => 1,
+                "APP" | "DEP" => 2,
+                "CTR" => 3,
+                _ => return false,
+            };
+            counts[group] += 1;
+            counts[group] <= 25
+        });
+    }
+    Ok(rows)
+}
+
+// Use the same half-open UTC windows as the standings, including sessions
+// that started in a previous month. Skip empty months and future dates.
+pub async fn get_iron_mic_months(pool: &Pool<Postgres>) -> Result<Vec<String>, QueryError> {
+    Ok(sqlx::query_scalar(
+        r"
+        SELECT to_char(m, 'YYYY-MM')
+        FROM generate_series(
+            (SELECT date_trunc('month', min(start_time) AT TIME ZONE 'UTC') FROM callsign_sessions),
+            now() AT TIME ZONE 'UTC', interval '1 month'
+        ) AS months(m)
+        WHERE EXISTS (
+            SELECT FROM callsign_sessions
+            WHERE start_time < ((m + interval '1 month') AT TIME ZONE 'UTC')
+              AND start_time < now()
+              AND (end_time IS NULL OR end_time > (m AT TIME ZONE 'UTC'))
+              AND upper(suffix) IN ('GND','TWR','APP','DEP','CTR')
+              AND (prefix, suffix) <> ('SJU', 'APP')
+        )
+        ORDER BY m DESC
+        ",
+    )
+    .fetch_all(pool)
+    .await?)
 }
 
 pub async fn get_latest_datafeed_updated_at(
     pool: &Pool<Postgres>,
 ) -> Result<Option<DateTime<Utc>>, QueryError> {
-    sqlx::query_scalar::<_, DateTime<Utc>>(
+    sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
         r"
         SELECT max(updated_at)
         FROM datafeed_payloads
         ",
     )
-    .fetch_optional(pool)
+    .fetch_one(pool)
     .await
     .map_err(QueryError::Sql)
 }

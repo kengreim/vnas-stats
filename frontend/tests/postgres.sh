@@ -14,7 +14,10 @@ for attempt in {1..60}; do
   sleep 1
 done
 fixture=$(node --input-type=module -e 'import {payload} from "./tests/edition.ts"; console.log(JSON.stringify(payload))')
-cat ../backend/shared/migrations/20261216000000_create_unwrapped.sql \
+cat ../backend/shared/migrations/20250325162010_initial_create.sql \
+    ../backend/shared/migrations/20261219000000_datafeed_recovery.sql \
+    ../backend/shared/migrations/20261219010000_datafeed_recovery_audit.sql tests/collection.sql \
+    ../backend/shared/migrations/20261216000000_create_unwrapped.sql \
     ../backend/shared/migrations/20261216010000_create_unwrapped_share_links.sql \
     ../backend/shared/migrations/20261218000000_publish_unwrapped_ytd.sql tests/edition.sql |
   docker exec -i "$container" psql -Xq -U postgres -d vnas_playwright -v ON_ERROR_STOP=1 -v fixture="$fixture"

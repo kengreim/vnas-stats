@@ -1,3 +1,4 @@
+import { publicQuery, read } from "~/queries/unwrapped";
 import { useMatch, useParams } from "@solidjs/router";
 import { useQuery } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, Errored, Loading, Show, snapshot } from "solid-js";
@@ -13,22 +14,6 @@ import { type Area, type Edition, type PersonalReport, type PublicReport } from 
 
 const preview = import.meta.env.DEV && Number(import.meta.env.VITE_UNWRAPPED_PREVIEW_YEAR);
 const base = preview ? "/v1/unwrapped/preview" : "/v1/unwrapped";
-
-async function read<T>(response: Response): Promise<T | null> {
-  if (response.status === 404 || response.status === 401) return null;
-  if (!response.ok) throw new Error("Unable to load Unwrapped");
-  return response.json();
-}
-
-function publicQuery<T>(path: `/v1/unwrapped/${string}`) {
-  return useQuery(() => ({
-    queryKey: ["unwrapped", path],
-    queryFn: async ({ signal }) =>
-      read<T>(await fetch(apiUrl(path), { credentials: "omit", signal })),
-    retry: false,
-    refetchOnWindowFocus: false,
-  }));
-}
 
 function Recap(props: { view: View }) {
   const auth = useAuth();
@@ -139,7 +124,7 @@ function Recap(props: { view: View }) {
       >
         {(story) => (
           <LeaderContext value={viewer}>
-            <StoryView story={story}>
+            <StoryView story={story} monthlyLinks>
               <LinkManager year={year} />
             </StoryView>
           </LeaderContext>
