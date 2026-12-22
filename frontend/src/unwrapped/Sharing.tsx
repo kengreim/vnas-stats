@@ -1,9 +1,9 @@
 import { useParams } from "@solidjs/router";
-import { createSignal, For, onSettled, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { apiUrl } from "../api";
 import { useAuth } from "../auth/AuthProvider";
 import { makeSelectionPoster, supportsPngCopy } from "./poster";
-import { duration, count, yearToDate, type Metric, type Personal } from "./summary";
+import { duration, count, yearToDate, type Metric } from "./summary";
 import "./story.css";
 
 const labels = {
@@ -23,33 +23,7 @@ const labels = {
 };
 type Field = keyof typeof labels;
 const keys = Object.keys(labels) as Field[];
-type SharingProps = { year: number; available: Field[] };
-
-// Use the private report only to determine which controls to offer. The API
-// still supplies the actual values for the preview, PNG and public link.
-export function availableShareFields(stats: Personal) {
-  const { activity, comparisons, biggestCrew } = stats;
-  const available: Record<Field, boolean> = {
-    totalSeconds: activity.totalSeconds != null,
-    activeDays: activity.activeDays != null,
-    positionCount: activity.positionCount != null,
-    topCallsigns: activity.topCallsigns.some((item) => item.callsign && item.seconds != null),
-    longestActiveDayStreak: activity.longestActiveDayStreak != null,
-    longestSessionSeconds: stats.longestSessionSeconds != null,
-    coworkerCount: stats.coworkerCount != null,
-    artccPeaksWitnessed: stats.artccPeaksWitnessed != null,
-    presentAtNetworkPeak: stats.presentAtNetworkPeak != null,
-    biggestCrew:
-      biggestCrew?.artccId != null &&
-      biggestCrew.count != null &&
-      biggestCrew.matchedArtccPeak != null,
-    timePercentile: comparisons?.totalSeconds?.percentile != null,
-    activeDaysPercentile: comparisons?.activeDays?.percentile != null,
-    positionCountPercentile: comparisons?.positionCount?.percentile != null,
-  };
-  return keys.filter((key) => available[key]);
-}
-
+type SharingProps = { year: number; hasReport: boolean };
 type Link = { id: string; active: boolean; fields: Field[]; expiresAt: string | null };
 type Shared = {
   year: number;
@@ -85,29 +59,90 @@ function formatted(s: Shared["stats"], field: Field, separator = ", ") {
 const percentileNote =
   "Compared with other vNAS controllers who worked\nat least one hour. Ties count equally.";
 
-// Owner preview and anonymous recipients use the same server-filtered projection.
+function availableFields(data: Shared) {
+  return keys.filter((key) => formatted(data.stats, key) != null);
+}
+
+// The public page receives only published fields. The editor receives all
+// available fields once and passes just the selection to the same renderer.
+function createSelectionImage(data: () => Shared | undefined, fields: () => Field[], delay = 0) {
+  const selection = createMemo(() => {
+    const report = data();
+    const selected = fields();
+    if (!report || !selected.length) return null;
+    const metrics: Metric[] = selected.map((key) => [
+      labels[key],
+      formatted(report.stats, key, "\n")!,
+    ]);
+    const note = selected.some((key) => key.endsWith("Percentile")) ? percentileNote : undefined;
+    const asOf = yearToDate(report.year, report.cutoff);
+    const alt = [
+      `My year · vNAS Unwrapped ${report.year}`,
+      asOf && `Through ${asOf}`,
+      ...metrics.map(([label, value]) => `${label} — ${value}`),
+      note,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    return { year: report.year, asOf, metrics, note, alt };
+  });
+  type Image = { blob: Blob; url: string; alt: string };
+  const [result, setResult] = createSignal<{
+    input: ReturnType<typeof selection>;
+    image: Image | null;
+  }>();
+  createEffect(selection, (input) => {
+    if (!input) return;
+    let disposed = false;
+    let url: string | undefined;
+    const timer = window.setTimeout(async () => {
+      try {
+        const blob = await makeSelectionPoster(input.year, input.asOf, input.metrics, input.note);
+        if (disposed) return;
+        url = URL.createObjectURL(blob);
+        setResult({ input, image: { blob, url, alt: input.alt } });
+      } catch {
+        if (!disposed) setResult({ input, image: null });
+      }
+    }, delay);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      if (url) URL.revokeObjectURL(url);
+    };
+  });
+  // Invalidate the previous PNG immediately, even before the effect runs.
+  return () => (result()?.input === selection() ? result()?.image : undefined);
+}
+
 function Projection(props: { data: Shared }) {
-  const fields = () => keys.filter((k) => formatted(props.data.stats, k) != null);
+  const fields = createMemo(() => availableFields(props.data));
+  const image = createSelectionImage(() => props.data, fields);
   return (
     <article class="uw-projection">
-      <div class="uw-eyebrow">vNAS Unwrapped · {props.data.year}</div>
-      <Show when={yearToDate(props.data.year, props.data.cutoff)}>
-        {(asOf) => <p class="mb-3">Year to date · Through {asOf()}</p>}
+      <Show when={image()}>
+        {(png) => <img src={png().url} alt={png().alt} class="uw-recipient-png" />}
       </Show>
-      <h2>My year on position</h2>
-      <dl class="uw-rows">
-        <For each={fields()} fallback={<p>No selected stats are available for this edition.</p>}>
-          {(k) => (
-            <div>
-              <dt>{labels[k]}</dt>
-              <dd>{formatted(props.data.stats, k)}</dd>
-            </div>
-          )}
-        </For>
-      </dl>
-      <Show when={fields().some((f) => f.endsWith("Percentile"))}>
-        <p>{percentileNote}</p>
-      </Show>
+      <div>
+        <div class="uw-eyebrow">vNAS Unwrapped · {props.data.year}</div>
+        <h1>My year on position</h1>
+        <Show when={yearToDate(props.data.year, props.data.cutoff)}>
+          {(asOf) => <p>Year to date · Through {asOf()}</p>}
+        </Show>
+        <dl class="uw-rows">
+          <For each={fields()} fallback={<p>No selected stats are available for this edition.</p>}>
+            {(k) => (
+              <div>
+                <dt>{labels[k]}</dt>
+                <dd>{formatted(props.data.stats, k)}</dd>
+              </div>
+            )}
+          </For>
+        </dl>
+        <Show when={fields().some((f) => f.endsWith("Percentile"))}>
+          <p>{percentileNote}</p>
+        </Show>
+      </div>
     </article>
   );
 }
@@ -240,7 +275,7 @@ export function LinkManager(props: SharingProps) {
           </button>
         </div>
         <Show when={open()}>
-          <Editor year={props.year} available={props.available} />
+          <Editor year={props.year} hasReport={props.hasReport} />
         </Show>
       </dialog>
     </>
@@ -252,14 +287,21 @@ function Editor(props: SharingProps) {
   const base = `/v1/unwrapped/${props.year}/me/shares` as const;
   const [active, setActive] = createSignal<Link | null>();
   const [fields, setFields] = createSignal<Field[]>([]);
-  const allSelected = () => fields().length === props.available.length;
-  const [preview, setPreview] = createSignal<Shared | null>(null);
+  const [report, setReport] = createSignal<Shared>();
+  const available = createMemo(() => {
+    const data = report();
+    return data ? availableFields(data) : [];
+  });
+  const allSelected = () => fields().length === available().length;
+  const [expanded, setExpanded] = createSignal(false);
+  const [zoom, setZoom] = createSignal(false);
+  const image = createSelectionImage(report, fields, 100);
+  const [loadFailed, setLoadFailed] = createSignal(false);
   const [url, setUrl] = createSignal("");
   const [message, setMessage] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [disabled, setDisabled] = createSignal(false);
   const canCopy = supportsPngCopy();
-  const [download, setDownload] = createSignal("");
   const filename = `vnas-unwrapped-${props.year}-my-year.png`;
   const ctrl = new AbortController();
   const [expiry, setExpiry] = createSignal("0");
@@ -304,94 +346,49 @@ function Editor(props: SharingProps) {
       const list = await request<Link[]>(base, "GET");
       const link = list.find((item) => item.active) ?? null;
       setActive(link);
-      setFields(
-        link ? props.available.filter((key) => link.fields.includes(key)) : props.available,
-      );
+      if (!props.hasReport) return;
+      setLoadFailed(false);
+      try {
+        const data = await request<Shared>(`${base}/preview`, "POST", { fields: keys });
+        const choices = availableFields(data);
+        setReport(data);
+        setFields(link ? choices.filter((key) => link.fields.includes(key)) : choices);
+      } catch (error) {
+        setLoadFailed(true);
+        throw error;
+      }
     });
   }
   onSettled(() => {
     void refresh();
-    return () => {
-      ctrl.abort();
-      if (download()) URL.revokeObjectURL(download());
-    };
+    return () => ctrl.abort();
   });
-  function clearDownload() {
-    if (download()) URL.revokeObjectURL(download());
-    setDownload("");
-  }
   function selectFields(selected: Field[]) {
-    clearDownload();
-    setPreview(null);
     setMessage("");
-    setFields(selected);
+    setZoom(false);
+    setFields(available().filter((key) => selected.includes(key)));
   }
-  async function projection(selected: Field[]) {
-    const data = await request<Shared>(`${base}/preview`, "POST", { fields: selected });
-    const missing = selected.filter((key) => formatted(data.stats, key) == null);
-    if (missing.length)
-      throw new Error(
-        `Unavailable this year. Deselect ${missing.map((k) => labels[k]).join(", ")} to continue.`,
-      );
-    return data;
-  }
-  function inspect() {
+  function copyImage() {
+    const png = image();
+    if (!png) return;
     return run(async () => {
-      clearDownload();
-      setPreview(null);
-      setPreview(await projection(fields()));
-    });
-  }
-  async function renderSelection() {
-    const selected = keys.filter((key) => fields().includes(key));
-    const data = preview() ?? (await projection(selected));
-    const metrics: Metric[] = selected.map((key) => [
-      labels[key],
-      formatted(data.stats, key, "\n")!,
-    ]);
-    const note = selected.some((key) => key.endsWith("Percentile")) ? percentileNote : undefined;
-    const blob = await makeSelectionPoster(
-      data.year,
-      yearToDate(data.year, data.cutoff),
-      metrics,
-      note,
-    );
-    ctrl.signal.throwIfAborted();
-    return blob;
-  }
-  function exportSelection() {
-    return run(async () => {
-      clearDownload();
-      const png = renderSelection();
-      // Start the clipboard write during the click, before waiting for the
-      // private projection or browser PNG encoder. A denied write can still save.
-      if (canCopy) {
-        try {
-          await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
-          setMessage("PNG copied. Paste it into Discord or another chat.");
-          return;
-        } catch {
-          // Await the same PNG below to surface any projection error.
-        }
-      }
-      const blob = await png;
-      if (ctrl.signal.aborted) return;
-      const href = URL.createObjectURL(blob);
-      setDownload(href);
-      if (canCopy) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png.blob })]);
+        setMessage("PNG copied. Paste it into Discord or another chat.");
+      } catch {
         setMessage("Couldn’t copy the image. Save the PNG and attach it instead.");
-      } else {
-        const link = document.createElement("a");
-        link.href = href;
-        link.download = filename;
-        link.click();
       }
     });
+  }
+  function changed(link: Link) {
+    return (
+      fields().length !== link.fields.length || fields().some((key) => !link.fields.includes(key))
+    );
   }
   function issue() {
     const old = active();
     if (
-      !preview() ||
+      !image() ||
       (old &&
         !window.confirm("Replace the active link? Its current URL will stop working immediately."))
     )
@@ -405,15 +402,13 @@ function Editor(props: SharingProps) {
       });
       setActive(result.link);
       setUrl(result.url);
-      setPreview(null);
       setMessage("Link created. Copy the URL before leaving these settings.");
     });
   }
   function edit(link: Link) {
-    if (!preview()) return;
+    if (!image()) return;
     return run(async () => {
       setActive(await request<Link>(`${base}/${link.id}`, "PATCH", { fields: fields() }));
-      setPreview(null);
       setMessage("Updated the fields on the existing link.");
     });
   }
@@ -428,163 +423,245 @@ function Editor(props: SharingProps) {
       await request(`${base}/${link.id}`, "DELETE");
       setUrl("");
       setActive(null);
-      setPreview(null);
       setMessage("Link revoked.");
     });
   }
   return (
     <div class="uw-editor">
-      <p>
-        Share a PNG snapshot or preview a public link. Anyone with the link can see your selected
-        stats as each {props.year} report is published. Your name, CID and exact shift times stay
-        private.
-      </p>
-      <Show
-        when={active() !== undefined}
-        fallback={
-          <Show when={!busy() && !disabled()}>
-            <button class="uw-secondary" onClick={refresh}>
-              Try again
-            </button>
-          </Show>
-        }
-      >
-        <Show when={active()}>
-          {(link) => (
-            <div class="uw-active">
-              <strong>
-                Active link ·{" "}
-                {link().expiresAt
-                  ? "Expires " + new Date(link().expiresAt!).toLocaleDateString()
-                  : "No expiry"}
-              </strong>
-              <p>
-                Visible fields ·{" "}
-                {link()
-                  .fields.map((k) => labels[k])
-                  .join(", ")}
-              </p>
-              <Show
-                when={url()}
-                fallback={<p>The URL is shown only when created. Replace it if you’ve lost it.</p>}
-              >
-                <input
-                  aria-label="Share URL"
-                  readonly
-                  value={url()}
-                  ref={(input) => requestAnimationFrame(() => input.focus())}
-                  onFocus={(e) => e.currentTarget.select()}
-                />
-                <button
-                  class="uw-secondary"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(url());
-                      setMessage("Link copied.");
-                    } catch {
-                      setMessage("Select the URL and copy it manually.");
-                    }
-                  }}
-                >
-                  Copy share link
-                </button>
-              </Show>
-              <button class="uw-link text-red-800" disabled={busy()} onClick={() => revoke(link())}>
-                Revoke link
-              </button>
-            </div>
-          )}
-        </Show>
-        <Show
-          when={props.available.length}
-          fallback={<p>No stats are available to share this year.</p>}
-        >
-          <fieldset disabled={busy()}>
-            <legend class="w-full">
-              <span class="flex flex-wrap items-center justify-between gap-x-2">
-                Choose what to share
-                <button
-                  type="button"
-                  class="uw-link min-h-10"
-                  disabled={busy()}
-                  onClick={() => selectFields(allSelected() ? [] : props.available)}
-                >
-                  {allSelected() ? "Deselect all" : "Select all"}
-                </button>
+      <Show when={report() && available().length}>
+        <div class="uw-share-layout">
+          <div class="uw-choices">
+            <button
+              class="uw-choose-toggle"
+              type="button"
+              aria-controls="uw-fields"
+              aria-expanded={expanded() ? "true" : "false"}
+              onClick={() => setExpanded(!expanded())}
+            >
+              <span>
+                Choose stats · {fields().length} of {available().length}
               </span>
-            </legend>
-            <For each={props.available}>
-              {(key) => (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={fields().includes(key)}
-                    onChange={(e) =>
-                      selectFields(
-                        e.currentTarget.checked
-                          ? [...fields(), key]
-                          : fields().filter((k) => k !== key),
-                      )
-                    }
-                  />
-                  {labels[key]}
-                </label>
-              )}
-            </For>
-          </fieldset>
-          <div class="uw-share-actions flex flex-wrap gap-2">
-            <button class="uw-secondary" disabled={busy() || !fields().length} onClick={inspect}>
-              Preview shared recap
+              <span>{expanded() ? "Done ↑" : "Edit ↓"}</span>
             </button>
-            <Show when={!download() || canCopy}>
-              <button
-                class="uw-next"
-                disabled={busy() || !fields().length}
-                onClick={exportSelection}
-              >
-                {canCopy ? "Copy PNG" : "Save PNG"}
-              </button>
-            </Show>
-            <Show when={download()}>
-              <a class="uw-secondary" href={download()} download={filename}>
-                Save PNG
-              </a>
-            </Show>
+            <fieldset id="uw-fields" data-expanded={expanded() ? "yes" : "no"} disabled={busy()}>
+              <legend class="w-full">
+                <span class="flex flex-wrap items-center justify-between gap-x-2">
+                  Choose what to share
+                  <button
+                    type="button"
+                    class="uw-link min-h-10"
+                    disabled={busy()}
+                    onClick={() => selectFields(allSelected() ? [] : available())}
+                  >
+                    {allSelected() ? "Deselect all" : "Select all"}
+                  </button>
+                </span>
+              </legend>
+              <For each={available()}>
+                {(key) => (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={fields().includes(key)}
+                      onChange={(e) =>
+                        selectFields(
+                          e.currentTarget.checked
+                            ? [...fields(), key]
+                            : fields().filter((k) => k !== key),
+                        )
+                      }
+                    />
+                    {labels[key]}
+                  </label>
+                )}
+              </For>
+            </fieldset>
           </div>
-        </Show>
-        <Show when={preview()}>
-          {(data) => (
-            <>
-              <div
-                class="uw-link-preview"
-                tabindex={-1}
-                ref={(el) => requestAnimationFrame(() => el.focus())}
+          <div class="uw-image-panel">
+            <div class="uw-preview-frame" data-zoom={zoom() ? "yes" : "no"}>
+              <Show
+                when={image()}
+                fallback={
+                  <p>
+                    {!fields().length
+                      ? "Select a stat to preview your PNG."
+                      : image() === null
+                        ? "Couldn’t render the PNG. Try changing your selection."
+                        : "Preparing PNG…"}
+                  </p>
+                }
               >
-                <Projection data={data()} />
-              </div>
-              <Show when={active()}>
-                {(link) => (
-                  <button class="uw-next" disabled={busy()} onClick={() => edit(link())}>
-                    Update existing link
+                {(png) => (
+                  <button
+                    type="button"
+                    aria-label={zoom() ? "Fit preview" : "Enlarge preview"}
+                    onClick={() => setZoom(!zoom())}
+                  >
+                    <img src={png().url} alt={png().alt} />
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    >
+                      <circle cx="10" cy="10" r="7" />
+                      <path d="M15 15l6 6M6 10h8" />
+                      <Show when={!zoom()}>
+                        <path d="M10 6v8" />
+                      </Show>
+                    </svg>
                   </button>
                 )}
               </Show>
+            </div>
+            <div class="uw-share-actions">
+              <Show when={canCopy}>
+                <button class="uw-next" disabled={busy() || !image()} onClick={copyImage}>
+                  Copy PNG
+                </button>
+              </Show>
+              <Show
+                when={image()}
+                fallback={
+                  <button disabled class="uw-secondary">
+                    Save PNG
+                  </button>
+                }
+              >
+                {(png) => (
+                  <a class="uw-secondary" href={png().url} download={filename}>
+                    Save PNG
+                  </a>
+                )}
+              </Show>
+            </div>
+          </div>
+        </div>
+        <p class="uw-privacy">
+          Your name, CID and exact shift times stay private. Saving a PNG doesn’t publish a link.
+        </p>
+      </Show>
+      <Show when={!busy() && !disabled() && (active() === undefined || loadFailed())}>
+        <button class="uw-secondary" onClick={refresh}>
+          Try again
+        </button>
+      </Show>
+      <Show when={active() !== undefined}>
+        <Show when={!props.hasReport || (report() && !available().length)}>
+          <p>No stats are available to share this year.</p>
+        </Show>
+        <Show when={active() || available().length}>
+          <section class="uw-link-settings" aria-label="Public link">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3>{active() ? "Active public link" : "Share a public link"}</h3>
+              <Show when={active()}>
+                {(link) => (
+                  <button
+                    class="uw-link uw-revoke"
+                    disabled={busy()}
+                    onClick={() => revoke(link())}
+                  >
+                    Revoke link
+                  </button>
+                )}
+              </Show>
+            </div>
+            <Show
+              when={active()}
+              fallback={
+                <p>
+                  Anyone with the link can see your selected stats. They update with each published
+                  report.
+                </p>
+              }
+            >
+              {(link) => (
+                <>
+                  <p>
+                    {link().expiresAt
+                      ? "Expires " + new Date(link().expiresAt!).toLocaleDateString()
+                      : "No expiry"}{" "}
+                    · Updates with each published report.
+                  </p>
+                  <Show when={report() && changed(link())}>
+                    <div class="uw-unsaved">
+                      <span>Your selection differs from the public link.</span>
+                      <button
+                        class="uw-next"
+                        disabled={busy() || !image()}
+                        onClick={() => edit(link())}
+                      >
+                        Update existing link
+                      </button>
+                    </div>
+                  </Show>
+                  <Show
+                    keyed
+                    when={url()}
+                    fallback={
+                      <p>The URL is shown only when created. Replace it if you’ve lost it.</p>
+                    }
+                  >
+                    <div class="uw-url">
+                      <input
+                        aria-label="Share URL"
+                        readonly
+                        value={url()}
+                        ref={(input) => requestAnimationFrame(() => input.focus())}
+                        onFocus={(e) => e.currentTarget.select()}
+                      />
+                      <button
+                        class="uw-secondary"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(url());
+                            setMessage("Link copied.");
+                          } catch {
+                            setMessage("Select the URL and copy it manually.");
+                          }
+                        }}
+                      >
+                        Copy share link
+                      </button>
+                    </div>
+                  </Show>
+                  <details>
+                    <summary>Shared stats ({link().fields.length})</summary>
+                    <p>
+                      {link()
+                        .fields.map((k) => labels[k])
+                        .join(", ")}
+                    </p>
+                  </details>
+                </>
+              )}
+            </Show>
+            <Show when={available().length}>
               <div class="uw-issue">
                 <label>
                   {active() ? "Replacement expiry" : "Link expiry"}{" "}
-                  <select onChange={(e) => setExpiry(e.currentTarget.value)} value={expiry()}>
+                  <select
+                    disabled={busy()}
+                    onChange={(e) => setExpiry(e.currentTarget.value)}
+                    value={expiry()}
+                  >
                     <option value="0">No expiry</option>
                     <option value="7">7 days</option>
                     <option value="30">30 days</option>
                     <option value="365">365 days</option>
                   </select>
                 </label>
-                <button class="uw-next" disabled={busy()} onClick={issue}>
+                <button
+                  class={active() ? "uw-secondary" : "uw-next"}
+                  disabled={busy() || !image()}
+                  onClick={issue}
+                >
                   {active() ? "Replace link" : "Create public link"}
                 </button>
               </div>
-            </>
-          )}
+            </Show>
+          </section>
         </Show>
       </Show>
       <p role="status">{busy() ? "Working…" : message()}</p>
