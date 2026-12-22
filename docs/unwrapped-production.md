@@ -297,7 +297,7 @@ The site can launch with sharing disabled. Public vNAS and ARTCC reports and PNG
    ```
 
    Expect `401` for management and `404` for the dummy recipient token. Both should include the cache, referrer and robots protections. A `404` on management suggests the sharing routes are still disabled.
-4. Sign in and open **My year → Share my Unwrapped** (or **Share** on mobile). Pick a few fields, select **Preview shared recap**, then **Create public link**. Copy the URL before closing. Open it signed out, check the fields, edit, replace and revoke it. Verify the old URLs stop working. Only the token hash is stored. The full URL is returned once.
+4. Sign in and open **My year → Share my Unwrapped** (or **Share** on mobile). Check that the PNG updates when you change fields (expand **Choose stats** on mobile). Check **Copy PNG** and **Save PNG** before selecting **Create public link**. Copy the URL before closing. Open it signed out, check the fields, edit, replace and revoke it. Verify the old URLs stop working. Only the token hash is stored. The full URL is returned once.
 
 To disable all public links, remove the variable and redeploy the API. This also disables management routes. Stored links remain in the database and can work again when re-enabled. Revoke compromised links. Downloaded images cannot be recalled.
 
