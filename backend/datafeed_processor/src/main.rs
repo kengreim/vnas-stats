@@ -1,3 +1,4 @@
+mod daily;
 #[warn(clippy::pedantic)]
 mod database;
 mod error;
@@ -73,6 +74,7 @@ async fn main() -> Result<(), ProcessorMainError> {
         Arc::clone(&status),
         shutdown_token.clone(),
     ));
+    let daily_handle = tokio::spawn(daily::run(db_pool.clone()));
     let mut processor_handle = tokio::spawn(run_datafeed_processing_loop(
         db_pool,
         Arc::clone(&status),
@@ -124,6 +126,13 @@ async fn main() -> Result<(), ProcessorMainError> {
                 first_err.get_or_insert(join.into());
             }
         }
+    }
+
+    daily_handle.abort();
+    if let Err(error) = daily_handle.await
+        && !error.is_cancelled()
+    {
+        warn!(?error, "daily statistics task stopped unexpectedly");
     }
 
     if !axum_done {

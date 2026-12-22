@@ -1,10 +1,12 @@
 # Launch Iron Mic, About the data and Unwrapped 2026
 
-Use this checklist **after** the production R2 cutover. The December 21 recovery audit accounted for all 124 restored polls. Leave the primary, backup, feed processor, ARTCC updater and database running. The new statistics use existing tables. The feed processor already owns migrations.
+Use this checklist **after** the production R2 cutover. The December 21 recovery audit accounted for all 124 restored polls. Keep the primary, backup, ARTCC updater and database running. The feed processor owns migrations.
+
+**Already published 2026 and scheduled the generator?** Follow the processor and API upgrade below, then continue with [the frontend](#4-deploy-the-frontend-once-on-cloudflare). Leave the existing publication and daily generator task in place. No new environment variables, scheduled jobs or generator deployment are needed for daily collection statistics.
 
 ## 1. Prepare one release
 
-- Merge `collection-stats` into `master` and use the same resulting revision for the API, generator and frontend. Check Cloudflare's production branch trigger before merging if you want to hold the frontend until the API is ready. Keep unrelated Coolify apps on their current deployments.
+- Check Cloudflare's production branch trigger and Coolify auto-deploy before merging. Deploy the processor first, then the API, then the frontend from the merged revision on `master`. Keep unrelated Coolify apps on their current deployments.
 - Verify a recent database backup, record the current API image and Cloudflare deployment ID, and save any existing publication ID below. Use the production vNAS database in the Coolify terminal.
 
 ```sql
@@ -18,9 +20,44 @@ SELECT year, report_id FROM unwrapped.publications;
 
 Expect five successes, enabled and ready both true, a recent poll and a draining or empty queue. An empty publication list is expected on first launch. Resolve missing migrations or a stalled feed before publishing.
 
+### Upgrade the datafeed processor first
+
+1. In Coolify, **Deploy** the new revision of the existing `datafeed_processor` application using `/backend` and `Processor.Dockerfile`. Preserve the current primary role and database settings. Use the existing migration owner. The [daily statistics migration](../backend/shared/migrations/20261222000000_datafeed_daily_stats.sql) adds two timestamp indexes, a summary table, a date view and helper functions and triggers. Index creation can briefly block writes to the two history tables. The fetcher continues to enqueue polls. Allow startup time for the indexes and watch the queue drain.
+2. The processor automatically summarizes closed UTC days in the background, one transaction per day. It checks for outstanding queue work or reconciliation before each day. Look for `summarized datafeed history` and `finished datafeed history batch` in the processor logs. It retries unfinished days every minute and resumes after a restart. No manual backfill command is needed.
+3. Run the following in the vNAS database. Expect a successful migration, a recent poll, a draining queue and eventually zero missing closed days. Today's row can have a null `computed_at`. Keep the existing API online until the processor has migrated and caught up.
+
+```sql
+SELECT success FROM _sqlx_migrations WHERE version = 20261222000000;
+SELECT enabled, ready, now() - last_poll AS poll_age,
+       (SELECT count(*) FROM datafeed_queue) AS pending FROM datafeed_ingestion;
+SELECT count(*) AS closed_days,
+       count(*) FILTER (WHERE computed_at IS NULL OR gap_seconds IS DISTINCT FROM 65) AS missing,
+       max(computed_at) AS last_refresh
+FROM datafeed_stat_dates LEFT JOIN datafeed_daily_stats USING (day)
+WHERE day < (now() AT TIME ZONE 'UTC')::date;
+```
+
+4. The processor role needs read access to both histories and read, insert and update privileges on `datafeed_daily_stats`. The migration owner has these by default. If you use a different writer for history imports, grant it the same summary table privileges before it writes. An insert invalidates that UTC day in the same transaction. For out-of-band edits or deletions to raw history, invalidate the affected days manually in the same transaction by deleting their summary rows.
+5. If the optimized API has to be rolled back, keep the processor and migration in place. The previous API can still read raw history. An older processor image can fail SQLx startup after the migration.
+
+### Verify the history results
+
+After the backfill, you can compare the entire response with the previous calculation in one read-only PostgreSQL snapshot. This deliberately performs one full scan. From the repository root, use Bash with `psql` configured for the intended database and the API role. Check the target database first. Expect `identical` to be `t`. Investigate any difference before switching the API.
+
+```bash
+psql -X -c 'SELECT current_database(), current_user'
+{
+  echo 'BEGIN READ ONLY; PREPARE compare_history(integer) AS SELECT ('
+  cat backend/datafeed_processor/src/daily/history_reference.sql
+  echo ') = ('
+  cat backend/data_api/src/v1/collection/history.sql
+  echo ') AS identical; EXECUTE compare_history(65); ROLLBACK;'
+} | psql -X -v ON_ERROR_STOP=1
+```
+
 ## 2. Deploy the existing API application in Coolify
 
-1. Check the [API runtime variables](production-environment.md#data-api-in-coolify), private database URI and existing telemetry. Register `https://api.vnas-stats.com/v1/auth/callback` with the live VATSIM Connect client and allow `vatsim_details`. Set the login success URL to `https://vnas-stats.com/`. Omit both `VNAS_UNWRAPPED_PREVIEW_REPORT_ID` and `VNAS_UNWRAPPED_SHARE_ORIGIN` for now.
+1. Check the [API runtime variables](production-environment.md#data-api-in-coolify), private database URI and existing telemetry. Register `https://api.vnas-stats.com/v1/auth/callback` with the live VATSIM Connect client and allow `vatsim_details`. In Coolify, set the API runtime variable `VNAS_STATS__OAUTH__FRONTEND_LOGIN_SUCCESS_URL=https://vnas-stats.com/`. Omit both `VNAS_UNWRAPPED_PREVIEW_REPORT_ID` and `VNAS_UNWRAPPED_SHARE_ORIGIN` for now.
 2. Verify [session and report permissions](unwrapped-production.md#configure-the-api). If the API uses a restricted role, the following grants cover the new public statistics and Iron Mic months. Substitute the existing API role for `vnas_api`. Run as the owner only where required. No access to raw feed bodies, controller names or recovery IDs is needed for these routes.
 
 ```sql
@@ -34,9 +71,11 @@ GRANT SELECT (gap_start, gap_end, recovered_count, largest_gap_us, severity)
 GRANT SELECT (is_active) ON controller_sessions TO vnas_api;
 GRANT SELECT (id, prefix, suffix, start_time, end_time) ON callsign_sessions TO vnas_api;
 GRANT SELECT (id) ON position_sessions TO vnas_api;
+GRANT SELECT ON datafeed_daily_stats, datafeed_stat_dates TO vnas_api;
+GRANT EXECUTE ON FUNCTION datafeed_summarize_day(date, integer) TO vnas_api;
 ```
 
-3. Use the [Dockerfile build](https://coolify.io/docs/applications/builds/dockerfile) with base directory `/backend`, Dockerfile `Api.Dockerfile`, internal port `8080` and health check `GET /health`. Preserve the HTTPS domain `api.vnas-stats.com`. Bypass edge caching for `/v1/auth/*`, `/v1/unwrapped/*` and `/v1/collection/*`. Deploy the new revision.
+3. Use the [Dockerfile build](https://coolify.io/docs/applications/builds/dockerfile) with base directory `/backend`, Dockerfile `Api.Dockerfile`, internal port `8080` and health check `GET /health`. Preserve the HTTPS domain `api.vnas-stats.com`. Bypass edge caching for `/v1/auth/*`, `/v1/unwrapped/*` and `/v1/collection/*`. Deploy the new revision. If the API already uses a hostname-wide cache bypass, keep that rule.
 4. Run these checks from a Bash shell.
 
 ```bash
@@ -61,7 +100,7 @@ The month picker uses eligible UTC months in descending `YYYY-MM` order. The hom
 ### How to read About the data
 
 - Status refreshes every 15 seconds in the browser. The API caches it for five seconds. The last poll is the latest capture delivered to PostgreSQL. An old source update alone is normal. Live status shows reconciliation, stale polling or processing, and a queue with old polls separately.
-- History refreshes every ten minutes and is cached per API process. The first request scans all retained history. Polls count processed messages, including repeats. Updates count distinct versions by their first capture. The queue is separate. Counts exclude failed requests and anything still buffered outside PostgreSQL. Session counts include all stored sessions, independent of Unwrapped eligibility.
+- History refreshes every ten minutes and is cached per API process. Uncached reads combine saved UTC days with indexed raw timestamps for today and any missing or invalidated days. A request during initial backfill may still be slow. The API computes gaps between days using the last poll of the previous nonempty day. Late polls appear on the next cache refresh. Polls count processed messages, including repeats. Updates count distinct versions by their first capture. The queue is separate. Counts exclude failed requests and anything still buffered outside PostgreSQL. Session counts include all stored sessions, independent of Unwrapped eligibility.
 - Each UTC day shows the polls captured that day. A gap is a completed interval **over 65 seconds** between consecutive captures after backfill, assigned to the day it ended. This reporting threshold stays fixed if the fetcher configuration changes. The chart covers 30 days including today. Totals cover all history. Lists show up to ten recent gaps and ten recovery attempts grouped by outage window.
 - Compare the December 21 recovery with the audit while it is among the latest ten. Expect 124 restored and about 15.43 seconds between captures at most. The 31-minute primary outage should appear as covered. Recovery counts come from the publication audit and can precede processing of the restored polls.
 

@@ -1,4 +1,4 @@
-//! Public snapshots. Keep the inexpensive live checks independent of the history scan.
+//! Public snapshots. Keep live checks independent of historical statistics.
 use crate::state::Db;
 use crate::v1::error::ApiError;
 use axum::{
@@ -11,10 +11,6 @@ use std::{
 };
 use tokio::sync::Mutex;
 use tracing::warn;
-
-// Match the default recovery trigger. Use a consistent definition even for
-// history recorded before the recovery audit existed.
-const GAP_SECONDS: i32 = 65;
 
 #[derive(Clone)]
 struct Snapshot {
@@ -49,7 +45,7 @@ impl Snapshot {
             return entry.value.clone().ok_or_else(unavailable);
         }
         let value = sqlx::query_scalar::<_, Value>(self.sql)
-            .bind(GAP_SECONDS)
+            .bind(shared::COLLECTION_GAP_SECONDS)
             .fetch_one(&db.pool)
             .await
             .map_err(|error| warn!(?error, "collection query failed"))
