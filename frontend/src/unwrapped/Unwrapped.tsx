@@ -8,7 +8,7 @@ import { RequireAuth, useAuth } from "~/auth/AuthProvider";
 import { Layout } from "~/components/layout/Layout";
 import { AreaOptions, RecapPicker, artccResource, type View } from "./RecapPicker";
 import { LeaderContext } from "./Records";
-import { LinkManager } from "./Sharing";
+import { availableShareFields, LinkManager } from "./Sharing";
 import { StoryView } from "./Story";
 import { publicStory, personalStory } from "./stories";
 import { type Area, type Edition, type PersonalReport, type PublicReport } from "./summary";
@@ -30,12 +30,14 @@ function Recap(props: ReportProps) {
     queryFn: async ({ signal }) => {
       if (personal) {
         const data = await read<PersonalReport>(await auth.privateRequest(path, { signal }));
-        return data?.report.schemaVersion === 3 ? personalStory(data) : null;
+        return data?.report.schemaVersion === 3
+          ? { story: personalStory(data), available: availableShareFields(data.stats) }
+          : null;
       }
       const data = await read<PublicReport>(
         await fetch(apiUrl(path), { credentials: "omit", signal }),
       );
-      return data?.report.schemaVersion === 3 ? publicStory(data) : null;
+      return data?.report.schemaVersion === 3 ? { story: publicStory(data), available: [] } : null;
     },
     retry: false,
     refetchOnWindowFocus: false,
@@ -83,7 +85,8 @@ function Recap(props: ReportProps) {
     },
   };
   // Each edition is immutable. Rebuild the entire viewer if the API supplies a correction.
-  const edition = createMemo(() => snapshot(query.data));
+  const report = createMemo(() => snapshot(query.data));
+  const edition = () => report()?.story;
   return (
     <Errored
       fallback={(_, retry) => (
@@ -109,7 +112,7 @@ function Recap(props: ReportProps) {
       >
         {(toolbar) => (
           <Portal mount={toolbar}>
-            <LinkManager year={year} />
+            <LinkManager year={year} available={report()?.available ?? []} />
           </Portal>
         )}
       </Show>

@@ -1,4 +1,4 @@
-import type { Summary } from "./summary";
+import type { Metric, Summary } from "./summary";
 
 const sans = '"Plus Jakarta Sans Variable", sans-serif';
 const mono = '"Roboto Mono Variable", monospace';
@@ -10,7 +10,7 @@ const pale = "#f4f7ff";
 function scope(ctx: CanvasRenderingContext2D) {
   ctx.save();
   ctx.fillStyle = "#03051a";
-  ctx.fillRect(0, 0, 1080, 1350);
+  ctx.fillRect(0, 0, 1080, ctx.canvas.height);
 
   function line(path: string, color: string, width = 2) {
     ctx.strokeStyle = color;
@@ -46,13 +46,13 @@ function scope(ctx: CanvasRenderingContext2D) {
   fade.addColorStop(0.74, "#03051a36");
   fade.addColorStop(1, "#03051a00");
   ctx.fillStyle = fade;
-  ctx.fillRect(0, 0, 1080, 1350);
+  ctx.fillRect(0, 0, 1080, ctx.canvas.height);
   const below = ctx.createLinearGradient(0, 340, 0, 725);
   below.addColorStop(0, "#03051a00");
   below.addColorStop(0.45, "#060c23db");
   below.addColorStop(1, "#090f24");
   ctx.fillStyle = below;
-  ctx.fillRect(0, 340, 1080, 1010);
+  ctx.fillRect(0, 340, 1080, ctx.canvas.height - 340);
 
   function target(x: number, y: number, angle: number, color: string) {
     ctx.save();
@@ -84,14 +84,14 @@ function scope(ctx: CanvasRenderingContext2D) {
 }
 
 // Draw only the approved values. Never capture the signed-in page or its navigation.
-export async function makePoster(card: Summary): Promise<Blob> {
+async function frame(card: Pick<Summary, "year" | "subject" | "preview" | "asOf">, height: number) {
   await Promise.all([
     document.fonts.load(`800 96px ${sans}`),
     document.fonts.load(`600 36px ${mono}`),
   ]);
   const canvas = document.createElement("canvas");
   canvas.width = 1080;
-  canvas.height = 1350;
+  canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas unavailable");
 
@@ -122,6 +122,15 @@ export async function makePoster(card: Summary): Promise<Blob> {
   text(card.subject, 72, 320, 147, pale, 550);
   if (card.preview) text("PREVIEW", 80, 393, 35, "#95d7ff", 500, true);
   else if (card.asOf) text(`YTD · ${card.asOf.toUpperCase()}`, 80, 393, 32, "#95d7ff", 550, true);
+  ctx.fillStyle = "#8aa0cc67";
+  ctx.fillRect(80, height - 150, 920, 2);
+  text("vNAS Stats", 80, height - 60, 42, pale, 360);
+  text("vnas-stats.com", 1000, height - 62, 34, accent, 500, true, true);
+  return { canvas, ctx, text };
+}
+
+export async function makePoster(card: Summary): Promise<Blob> {
+  const { canvas, ctx, text } = await frame(card, 1350);
   text(card.headline[1], 70, 605, 148, accent, 934);
   text(card.headline[0], 80, 684, 46, pale, 915);
   for (const [i, [label, value]] of card.details.entries()) {
@@ -131,10 +140,73 @@ export async function makePoster(card: Summary): Promise<Blob> {
     text(label, 80, y + 90, 41, "#b7cce3", 395, true);
     text(value, 1000, y + 95, 63, pale, 500, false, true);
   }
-  ctx.fillStyle = "#8aa0cc67";
-  ctx.fillRect(80, 1200, 920, 2);
-  text("vNAS Stats", 80, 1290, 42, pale, 360);
-  text("vnas-stats.com", 1000, 1288, 34, accent, 500, true, true);
+  return encode(canvas);
+}
+
+// A custom selection can include every stat. Give long values (including the
+// three callsigns) their own lines instead of shrinking them into a fixed card.
+export async function makeSelectionPoster(
+  year: number,
+  asOf: string | undefined,
+  metrics: Metric[],
+  note?: string,
+): Promise<Blob> {
+  const rows = metrics.map(([label, value], i) => {
+    const lines = value.split("\n");
+    const stacked = i === 0 || lines.length > 1 || label.length > 23 || value.length > 23;
+    const height = stacked ? (i === 0 ? 240 : 158) + 62 * (lines.length - 1) : 108;
+    return { label, lines, stacked, height };
+  });
+  let y = 456;
+  const height = y + rows.reduce((sum, row) => sum + row.height, 0) + (note ? 124 : 0) + 150;
+  const { canvas, ctx, text } = await frame(
+    { year, subject: "My year", preview: false, asOf },
+    height,
+  );
+  for (const [index, row] of rows.entries()) {
+    const first = index === 0;
+    ctx.fillStyle = "#8aa0cc67";
+    ctx.fillRect(80, y, 920, 2);
+    text(
+      row.label,
+      80,
+      y + (row.stacked ? 54 : 68),
+      first ? 42 : 34,
+      "#b7cce3",
+      row.stacked ? 920 : 468,
+      true,
+    );
+    if (row.stacked) {
+      row.lines.forEach((line, i) => {
+        text(
+          line,
+          80,
+          y + (first ? (row.lines.length > 1 ? 160 : 190) : 122) + i * 62,
+          first && row.lines.length === 1 ? 114 : 48,
+          first ? accent : pale,
+          920,
+        );
+      });
+    } else {
+      text(row.lines[0], 1000, y + 70, 46, pale, 425, false, true);
+    }
+    y += row.height;
+  }
+  if (note) {
+    note.split("\n").forEach((line, i) => text(line, 80, y + 45 + i * 40, 30, "#b7cce3", 920));
+  }
+  return encode(canvas);
+}
+
+export function supportsPngCopy() {
+  return (
+    !!navigator.clipboard?.write &&
+    typeof ClipboardItem !== "undefined" &&
+    (ClipboardItem.supports?.("image/png") ?? true)
+  );
+}
+
+function encode(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     // Some browsers defer toBlob until an idle frame, even on a detached canvas.
     // Fall back to synchronous encoding only when that callback stalls.

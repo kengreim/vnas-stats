@@ -2,7 +2,8 @@ import { useParams } from "@solidjs/router";
 import { createSignal, For, onSettled, Show } from "solid-js";
 import { apiUrl } from "../api";
 import { useAuth } from "../auth/AuthProvider";
-import { duration, count, yearToDate } from "./summary";
+import { makeSelectionPoster, supportsPngCopy } from "./poster";
+import { duration, count, yearToDate, type Metric, type Personal } from "./summary";
 import "./story.css";
 
 const labels = {
@@ -22,6 +23,33 @@ const labels = {
 };
 type Field = keyof typeof labels;
 const keys = Object.keys(labels) as Field[];
+type SharingProps = { year: number; available: Field[] };
+
+// Use the private report only to determine which controls to offer. The API
+// still supplies the actual values for the preview, PNG and public link.
+export function availableShareFields(stats: Personal) {
+  const { activity, comparisons, biggestCrew } = stats;
+  const available: Record<Field, boolean> = {
+    totalSeconds: activity.totalSeconds != null,
+    activeDays: activity.activeDays != null,
+    positionCount: activity.positionCount != null,
+    topCallsigns: activity.topCallsigns.some((item) => item.callsign && item.seconds != null),
+    longestActiveDayStreak: activity.longestActiveDayStreak != null,
+    longestSessionSeconds: stats.longestSessionSeconds != null,
+    coworkerCount: stats.coworkerCount != null,
+    artccPeaksWitnessed: stats.artccPeaksWitnessed != null,
+    presentAtNetworkPeak: stats.presentAtNetworkPeak != null,
+    biggestCrew:
+      biggestCrew?.artccId != null &&
+      biggestCrew.count != null &&
+      biggestCrew.matchedArtccPeak != null,
+    timePercentile: comparisons?.totalSeconds?.percentile != null,
+    activeDaysPercentile: comparisons?.activeDays?.percentile != null,
+    positionCountPercentile: comparisons?.positionCount?.percentile != null,
+  };
+  return keys.filter((key) => available[key]);
+}
+
 type Link = { id: string; active: boolean; fields: Field[]; expiresAt: string | null };
 type Shared = {
   year: number;
@@ -32,9 +60,12 @@ type Shared = {
   };
 };
 
-function formatted(s: Shared["stats"], field: Field) {
+function formatted(s: Shared["stats"], field: Field, separator = ", ") {
   if (field === "topCallsigns")
-    return s.topCallsigns?.map((c) => c.callsign + " · " + duration(c.seconds)).join(", ");
+    return (
+      s.topCallsigns?.map((c) => c.callsign + " · " + duration(c.seconds)).join(separator) ||
+      undefined
+    );
   if (field === "biggestCrew")
     return (
       s.biggestCrew &&
@@ -50,6 +81,9 @@ function formatted(s: Shared["stats"], field: Field) {
   if (field.endsWith("Percentile")) return count(value) + "% of others below";
   return count(value);
 }
+
+const percentileNote =
+  "Compared with other vNAS controllers who worked\nat least one hour. Ties count equally.";
 
 // Owner preview and anonymous recipients use the same server-filtered projection.
 function Projection(props: { data: Shared }) {
@@ -72,9 +106,7 @@ function Projection(props: { data: Shared }) {
         </For>
       </dl>
       <Show when={fields().some((f) => f.endsWith("Percentile"))}>
-        <p>
-          Compared with other vNAS controllers who worked at least one hour. Ties count equally.
-        </p>
+        <p>{percentileNote}</p>
       </Show>
     </article>
   );
@@ -160,7 +192,7 @@ export function SharedPage() {
   );
 }
 
-export function LinkManager(props: { year: number }) {
+export function LinkManager(props: SharingProps) {
   const [open, setOpen] = createSignal(false);
   let dialog!: HTMLDialogElement;
   return (
@@ -201,30 +233,34 @@ export function LinkManager(props: { year: number }) {
         <div class="uw-share-heading">
           <div>
             <div class="uw-eyebrow">{props.year} Unwrapped</div>
-            <h2 id="uw-share-title">Share a public link</h2>
+            <h2 id="uw-share-title">Share my Unwrapped</h2>
           </div>
           <button type="button" aria-label="Close link settings" onClick={() => dialog.close()}>
             ×
           </button>
         </div>
         <Show when={open()}>
-          <Editor year={props.year} />
+          <Editor year={props.year} available={props.available} />
         </Show>
       </dialog>
     </>
   );
 }
 
-function Editor(props: { year: number }) {
+function Editor(props: SharingProps) {
   const auth = useAuth();
   const base = `/v1/unwrapped/${props.year}/me/shares` as const;
   const [active, setActive] = createSignal<Link | null>();
-  const [fields, setFields] = createSignal<Field[]>(["totalSeconds", "activeDays"]);
+  const [fields, setFields] = createSignal<Field[]>([]);
+  const allSelected = () => fields().length === props.available.length;
   const [preview, setPreview] = createSignal<Shared | null>(null);
   const [url, setUrl] = createSignal("");
   const [message, setMessage] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [disabled, setDisabled] = createSignal(false);
+  const canCopy = supportsPngCopy();
+  const [download, setDownload] = createSignal("");
+  const filename = `vnas-unwrapped-${props.year}-my-year.png`;
   const ctrl = new AbortController();
   const [expiry, setExpiry] = createSignal("0");
 
@@ -268,31 +304,88 @@ function Editor(props: { year: number }) {
       const list = await request<Link[]>(base, "GET");
       const link = list.find((item) => item.active) ?? null;
       setActive(link);
-      if (link) setFields(link.fields);
+      setFields(
+        link ? props.available.filter((key) => link.fields.includes(key)) : props.available,
+      );
     });
   }
   onSettled(() => {
     void refresh();
-    return () => ctrl.abort();
+    return () => {
+      ctrl.abort();
+      if (download()) URL.revokeObjectURL(download());
+    };
   });
-  function toggle(field: Field, checked: boolean) {
+  function clearDownload() {
+    if (download()) URL.revokeObjectURL(download());
+    setDownload("");
+  }
+  function selectFields(selected: Field[]) {
+    clearDownload();
     setPreview(null);
     setMessage("");
-    setFields((old) => (checked ? [...old, field] : old.filter((k) => k !== field)));
+    setFields(selected);
+  }
+  async function projection(selected: Field[]) {
+    const data = await request<Shared>(`${base}/preview`, "POST", { fields: selected });
+    const missing = selected.filter((key) => formatted(data.stats, key) == null);
+    if (missing.length)
+      throw new Error(
+        `Unavailable this year. Deselect ${missing.map((k) => labels[k]).join(", ")} to continue.`,
+      );
+    return data;
   }
   function inspect() {
     return run(async () => {
+      clearDownload();
       setPreview(null);
-      const data = await request<Shared>(`${base}/preview`, "POST", { fields: fields() });
-      if (fields().some((key) => formatted(data.stats, key) == null)) {
-        const missing = fields()
-          .filter((key) => formatted(data.stats, key) == null)
-          .map((k) => labels[k])
-          .join(", ");
-        setMessage(`Unavailable this year. Deselect ${missing} to continue.`);
-        return;
+      setPreview(await projection(fields()));
+    });
+  }
+  async function renderSelection() {
+    const selected = keys.filter((key) => fields().includes(key));
+    const data = preview() ?? (await projection(selected));
+    const metrics: Metric[] = selected.map((key) => [
+      labels[key],
+      formatted(data.stats, key, "\n")!,
+    ]);
+    const note = selected.some((key) => key.endsWith("Percentile")) ? percentileNote : undefined;
+    const blob = await makeSelectionPoster(
+      data.year,
+      yearToDate(data.year, data.cutoff),
+      metrics,
+      note,
+    );
+    ctrl.signal.throwIfAborted();
+    return blob;
+  }
+  function exportSelection() {
+    return run(async () => {
+      clearDownload();
+      const png = renderSelection();
+      // Start the clipboard write during the click, before waiting for the
+      // private projection or browser PNG encoder. A denied write can still save.
+      if (canCopy) {
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+          setMessage("PNG copied. Paste it into Discord or another chat.");
+          return;
+        } catch {
+          // Await the same PNG below to surface any projection error.
+        }
       }
-      setPreview(data);
+      const blob = await png;
+      if (ctrl.signal.aborted) return;
+      const href = URL.createObjectURL(blob);
+      setDownload(href);
+      if (canCopy) {
+        setMessage("Couldn’t copy the image. Save the PNG and attach it instead.");
+      } else {
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = filename;
+        link.click();
+      }
     });
   }
   function issue() {
@@ -342,9 +435,9 @@ function Editor(props: { year: number }) {
   return (
     <div class="uw-editor">
       <p>
-        Choose your stats and preview them before sharing. Anyone with the link can see and forward
-        your selection. It updates with each published report for {props.year}. Your name, CID and
-        exact shift times stay private.
+        Share a PNG snapshot or preview a public link. Anyone with the link can see your selected
+        stats as each {props.year} report is published. Your name, CID and exact shift times stay
+        private.
       </p>
       <Show
         when={active() !== undefined}
@@ -402,24 +495,63 @@ function Editor(props: { year: number }) {
             </div>
           )}
         </Show>
-        <fieldset disabled={busy()}>
-          <legend>Choose what to share</legend>
-          <For each={keys}>
-            {(key) => (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={fields().includes(key)}
-                  onChange={(e) => toggle(key, e.currentTarget.checked)}
-                />
-                {labels[key]}
-              </label>
-            )}
-          </For>
-        </fieldset>
-        <button class="uw-secondary" disabled={busy() || !fields().length} onClick={inspect}>
-          Preview shared recap
-        </button>
+        <Show
+          when={props.available.length}
+          fallback={<p>No stats are available to share this year.</p>}
+        >
+          <fieldset disabled={busy()}>
+            <legend class="w-full">
+              <span class="flex flex-wrap items-center justify-between gap-x-2">
+                Choose what to share
+                <button
+                  type="button"
+                  class="uw-link min-h-10"
+                  disabled={busy()}
+                  onClick={() => selectFields(allSelected() ? [] : props.available)}
+                >
+                  {allSelected() ? "Deselect all" : "Select all"}
+                </button>
+              </span>
+            </legend>
+            <For each={props.available}>
+              {(key) => (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={fields().includes(key)}
+                    onChange={(e) =>
+                      selectFields(
+                        e.currentTarget.checked
+                          ? [...fields(), key]
+                          : fields().filter((k) => k !== key),
+                      )
+                    }
+                  />
+                  {labels[key]}
+                </label>
+              )}
+            </For>
+          </fieldset>
+          <div class="uw-share-actions flex flex-wrap gap-2">
+            <button class="uw-secondary" disabled={busy() || !fields().length} onClick={inspect}>
+              Preview shared recap
+            </button>
+            <Show when={!download() || canCopy}>
+              <button
+                class="uw-next"
+                disabled={busy() || !fields().length}
+                onClick={exportSelection}
+              >
+                {canCopy ? "Copy PNG" : "Save PNG"}
+              </button>
+            </Show>
+            <Show when={download()}>
+              <a class="uw-secondary" href={download()} download={filename}>
+                Save PNG
+              </a>
+            </Show>
+          </div>
+        </Show>
         <Show when={preview()}>
           {(data) => (
             <>
