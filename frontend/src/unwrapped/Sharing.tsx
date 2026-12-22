@@ -162,19 +162,56 @@ export function SharedPage() {
 
 export function LinkManager(props: { year: number }) {
   const [open, setOpen] = createSignal(false);
+  let dialog!: HTMLDialogElement;
   return (
-    <section class="uw-details">
+    <>
       <button
-        class="uw-link"
-        aria-expanded={open() ? "true" : "false"}
-        onClick={() => setOpen((v) => !v)}
+        type="button"
+        class="uw-share-button"
+        aria-label="Share my Unwrapped"
+        aria-haspopup="dialog"
+        onClick={() => {
+          setOpen(true);
+          dialog.showModal();
+        }}
       >
-        {open() ? "Close link settings" : "Share my Unwrapped"}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+        >
+          <circle cx="18" cy="5" r="3" />
+          <circle cx="6" cy="12" r="3" />
+          <circle cx="18" cy="19" r="3" />
+          <path d="M8.6 10.5 15.4 6.5M8.6 13.5l6.8 4" />
+        </svg>
+        <span>
+          Share<span class="uw-share-long"> my Unwrapped</span>
+        </span>
       </button>
-      <Show when={open()}>
-        <Editor year={props.year} />
-      </Show>
-    </section>
+      <dialog
+        ref={dialog}
+        class="uw-share-dialog uw-details"
+        aria-labelledby="uw-share-title"
+        onClose={() => setOpen(false)}
+      >
+        <div class="uw-share-heading">
+          <div>
+            <div class="uw-eyebrow">{props.year} Unwrapped</div>
+            <h2 id="uw-share-title">Share a public link</h2>
+          </div>
+          <button type="button" aria-label="Close link settings" onClick={() => dialog.close()}>
+            ×
+          </button>
+        </div>
+        <Show when={open()}>
+          <Editor year={props.year} />
+        </Show>
+      </dialog>
+    </>
   );
 }
 
@@ -305,8 +342,9 @@ function Editor(props: { year: number }) {
   return (
     <div class="uw-editor">
       <p>
-        Anyone with this link can see and forward the fields you select. The link always shows the
-        latest published numbers for {props.year}. Your name, CID and shift times stay private.
+        Choose your stats and preview them before sharing. Anyone with the link can see and forward
+        your selection. It updates with each published report for {props.year}. Your name, CID and
+        exact shift times stay private.
       </p>
       <Show
         when={active() !== undefined}
@@ -341,6 +379,7 @@ function Editor(props: { year: number }) {
                   aria-label="Share URL"
                   readonly
                   value={url()}
+                  ref={(input) => requestAnimationFrame(() => input.focus())}
                   onFocus={(e) => e.currentTarget.select()}
                 />
                 <button
@@ -384,7 +423,13 @@ function Editor(props: { year: number }) {
         <Show when={preview()}>
           {(data) => (
             <>
-              <Projection data={data()} />
+              <div
+                class="uw-link-preview"
+                tabindex={-1}
+                ref={(el) => requestAnimationFrame(() => el.focus())}
+              >
+                <Projection data={data()} />
+              </div>
               <Show when={active()}>
                 {(link) => (
                   <button class="uw-next" disabled={busy()} onClick={() => edit(link())}>

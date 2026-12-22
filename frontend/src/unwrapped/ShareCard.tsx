@@ -111,7 +111,7 @@ export function ShareCard(props: { card: Summary; suffix?: string }) {
                   }
                 >
                   <button class={button} onClick={() => share(ready().file)}>
-                    Share
+                    Share image
                   </button>
                 </Show>
               </div>

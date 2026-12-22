@@ -111,6 +111,33 @@ test("personal timeline, individual PNGs, scoped comparisons and reduced motion"
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });
 
+test("mobile sharing stays in reach and closes without publishing", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const requests: string[] = [];
+  await page.route(base + "/2026/me/shares**", (route) => {
+    requests.push(route.request().method());
+    return route.fulfill({ headers, json: [] });
+  });
+  await login(page);
+  await page.getByRole("button", { name: "Go to By month" }).click();
+  const share = page.locator(".uw-picker").getByRole("button", { name: "Share my Unwrapped" });
+  await expect(share).toBeInViewport({ ratio: 1 });
+  expect(requests).toEqual([]);
+  await share.click();
+  const dialog = page.getByRole("dialog", { name: "Share a public link" });
+  await expect(dialog.getByLabel("Active days", { exact: true })).toBeChecked();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(share).toBeFocused();
+  await expect(page.locator(".uw-editor")).toHaveCount(0);
+  expect(requests).toEqual(["GET"]);
+  await page.route(base + "/2026/me/shares", (route) => route.fulfill({ headers, status: 404 }));
+  await share.click();
+  await expect(dialog).toContainText("Public links are disabled");
+  await dialog.getByRole("button", { name: "Close link settings" }).click();
+  await expect(dialog).toBeHidden();
+});
+
 test("a recipient sees only previewed fields through edits, replacement and revocation", async ({
   page,
   browser,
@@ -131,7 +158,7 @@ test("a recipient sees only previewed fields through edits, replacement and revo
   await editor.getByLabel("Link expiry").selectOption("7");
   await editor.getByText("Create public link").click();
   const url = editor.getByLabel("Share URL");
-  await expect(url).toBeVisible();
+  await expect(url).toBeInViewport();
   const original = await url.inputValue();
   const recipient = await browser.newPage();
   await recipient.goto(original);
@@ -149,6 +176,7 @@ test("a recipient sees only previewed fields through edits, replacement and revo
   await expect(editor).toContainText("Updated the fields");
   await recipient.reload();
   await expect(projection).toContainText("Active days");
+  await page.setViewportSize({ width: 360, height: 700 });
   await page.reload();
   await page.getByRole("button", { name: "Share my Unwrapped" }).click();
   await expect(editor).toContainText("The URL is shown only");
@@ -156,7 +184,8 @@ test("a recipient sees only previewed fields through edits, replacement and revo
   await editor.getByText("Preview shared recap").click();
   page.on("dialog", (dialog) => dialog.accept());
   await editor.getByText("Replace link").click();
-  await expect(url).toBeVisible();
+  await expect(url).toBeInViewport();
+  await expect(editor.getByRole("status")).toBeInViewport();
   const replacement = await url.inputValue();
   expect(replacement).not.toEqual(original);
   await recipient.reload();

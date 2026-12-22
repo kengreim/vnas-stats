@@ -1,4 +1,4 @@
-import { createSignal, For, onSettled, Show, type ParentProps } from "solid-js";
+import { createSignal, For, onSettled, Show } from "solid-js";
 import { instant, timeOnDate, utc } from "./TimeZone";
 import { IronMicRecap } from "./IronMic";
 import { Visual } from "./Charts";
@@ -131,7 +131,7 @@ function CopyLink(props: { path: string }) {
   );
 }
 
-export function StoryView(props: ParentProps<{ story: Story; monthlyLinks?: boolean }>) {
+export function StoryView(props: { story: Story; monthlyLinks?: boolean }) {
   const story = props.story;
   const { chapters, personal } = story;
   const [index, setIndex] = createSignal(0);
@@ -448,7 +448,6 @@ export function StoryView(props: ParentProps<{ story: Story; monthlyLinks?: bool
           </div>
         </Show>
       </section>
-      <Show when={personal && !preview}>{props.children}</Show>
       <Show when={story.groups.length > 0}>
         <Comparisons
           story={story}

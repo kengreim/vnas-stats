@@ -97,8 +97,10 @@ test("signed-in controller sees personal records, comparisons and private leader
   ).toHaveCount(3);
   await page.getByText("See all comparisons").click();
   await expect(page.getByLabel("Compare within").locator("option")).toHaveCount(4);
-  await expect(page.getByText("Share my Unwrapped")).toBeVisible();
+  const share = page.getByRole("button", { name: "Share my Unwrapped" });
+  await expect(share).toBeInViewport();
   await page.getByLabel("Recap", { exact: true }).selectOption("vnas");
+  await expect(share).toHaveCount(0);
   await page.getByText("Top 10 controllers by hours").click();
   await expect(page.locator(".uw-you")).toContainText("#1 · You");
 });

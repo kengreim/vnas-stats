@@ -6,15 +6,23 @@ import type { Area } from "./summary";
 export const artccResource = (id: string) => `artccs/${encodeURIComponent(id)}`;
 export type View = { year: number; resource: string };
 
-export function RecapPicker(props: ParentProps<{ view: View; years: number[] }>) {
+export function RecapPicker(
+  props: ParentProps<{
+    view: View;
+    years: number[];
+    toolbarRef?: (element: HTMLDivElement) => void;
+  }>,
+) {
   const navigate = useNavigate();
   const change = (year: number, resource: string) =>
     navigate(`/unwrapped/${year}${resource === "vnas" ? "" : "/" + resource}`);
   const selectClass =
     "max-w-full min-w-0 cursor-pointer truncate rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold";
   return (
-    <div class="uw-picker flex items-center gap-3">
-      <span class="mr-auto hidden text-lg font-bold tracking-tight sm:inline">Year in review</span>
+    <div class="uw-picker flex items-center gap-3" ref={(el) => props.toolbarRef?.(el)}>
+      <span class="mr-auto hidden shrink-0 text-lg font-bold tracking-tight sm:inline">
+        Year in review
+      </span>
       <select
         aria-label="Report year"
         class={selectClass + " shrink-0"}
