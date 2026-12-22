@@ -1,4 +1,5 @@
 import { publicQuery, read } from "~/queries/unwrapped";
+import { Portal } from "@solidjs/web";
 import { useMatch, useParams } from "@solidjs/router";
 import { useQuery } from "@tanstack/solid-query";
 import { createEffect, createMemo, createSignal, Errored, Loading, Show, snapshot } from "solid-js";
@@ -15,7 +16,9 @@ import { type Area, type Edition, type PersonalReport, type PublicReport } from 
 const preview = import.meta.env.DEV && Number(import.meta.env.VITE_UNWRAPPED_PREVIEW_YEAR);
 const base = preview ? "/v1/unwrapped/preview" : "/v1/unwrapped";
 
-function Recap(props: { view: View }) {
+type ReportProps = { view: View; toolbar?: HTMLDivElement };
+
+function Recap(props: ReportProps) {
   const auth = useAuth();
   const { year, resource } = props.view;
   const personal = resource === "me";
@@ -98,6 +101,18 @@ function Recap(props: { view: View }) {
         </div>
       )}
     >
+      {/* Keep link settings scoped to the signed-in controller and report year.
+          Owners can still revoke a link if their recap becomes unavailable. */}
+      <Show
+        keyed
+        when={personal && !preview && !edition()?.chapters[0].image.preview && props.toolbar}
+      >
+        {(toolbar) => (
+          <Portal mount={toolbar}>
+            <LinkManager year={year} />
+          </Portal>
+        )}
+      </Show>
       <Show
         keyed
         when={edition()}
@@ -116,17 +131,12 @@ function Recap(props: { view: View }) {
                 Report missing time
               </a>
             </Show>
-            <Show when={personal && !preview}>
-              <LinkManager year={year} />
-            </Show>
           </div>
         }
       >
         {(story) => (
           <LeaderContext value={viewer}>
-            <StoryView story={story} monthlyLinks>
-              <LinkManager year={year} />
-            </StoryView>
+            <StoryView story={story} monthlyLinks />
           </LeaderContext>
         )}
       </Show>
@@ -134,7 +144,7 @@ function Recap(props: { view: View }) {
   );
 }
 
-function Report(props: { view: View }) {
+function Report(props: ReportProps) {
   const auth = useAuth();
   const { year, resource } = props.view;
   return (
@@ -153,7 +163,7 @@ function Report(props: { view: View }) {
           </div>
         </Show>
         <RequireAuth>
-          <Recap view={props.view} />
+          <Recap view={props.view} toolbar={props.toolbar} />
         </RequireAuth>
       </Show>
     </Show>
@@ -173,9 +183,10 @@ function YearAreas(props: { year: number }) {
 }
 
 function EditionView(props: { view: View; years: number[] }) {
+  const [toolbar, setToolbar] = createSignal<HTMLDivElement>();
   return (
     <>
-      <RecapPicker view={props.view} years={props.years}>
+      <RecapPicker view={props.view} years={props.years} toolbarRef={setToolbar}>
         <Show when={import.meta.env.VITE_PUBLIC_ONLY !== "true"}>
           <option value="me">My year</option>
         </Show>
@@ -192,7 +203,7 @@ function EditionView(props: { view: View; years: number[] }) {
               </p>
             }
           >
-            <Report view={view} />
+            <Report view={view} toolbar={toolbar()} />
           </Loading>
         )}
       </Show>

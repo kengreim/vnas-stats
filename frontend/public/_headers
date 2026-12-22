@@ -1,4 +1,5 @@
 /unwrapped/:year/share/*
+  Content-Security-Policy: script-src 'self'
   Referrer-Policy: no-referrer
   X-Robots-Tag: noindex, nofollow
   Cache-Control: private, no-store

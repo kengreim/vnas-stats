@@ -274,15 +274,30 @@ Verify the site in a fresh browser session before announcing it.
 The site can launch with sharing disabled. Public vNAS and ARTCC reports and PNG exports work independently of public links.
 
 1. Review the [privacy notice](../frontend/src/components/Privacy.tsx). Exclude `/unwrapped/{year}/share/{token}` and `/v1/unwrapped/{year}/share/{token}` from access logs, telemetry, analytics and caches. Treat complete URLs as credentials. Verify with a dummy token before issuing real links.
-2. Confirm the deployed [frontend header rules](../frontend/public/_headers) survive [Cloudflare asset handling](https://developers.cloudflare.com/workers/static-assets/headers/) and SPA fallback. Check the document response in a browser or use the navigation request below. Expect `private, no-store`, `noindex, nofollow` and `no-referrer`. Fix missing protection at the edge before enabling links.
+2. Deploy the frontend. If Cloudflare injects Web Analytics, use a [Configuration Rule](https://developers.cloudflare.com/rules/configuration-rules/settings/) with **Disable Real User Monitoring (RUM)** enabled for the share pages. Use the same match for a cache bypass rule if needed. Keep the existing API cache bypass.
+
+   ```text
+   (http.host eq "vnas-stats.com" and http.request.uri.path wildcard "/unwrapped/*/share/*")
+   ```
+
+   Confirm the deployed [frontend header rules](../frontend/public/_headers) survive [Cloudflare asset handling](https://developers.cloudflare.com/workers/static-assets/headers/) and SPA fallback. Expect `private, no-store`, `noindex, nofollow`, `no-referrer` and `script-src 'self'`. Inspect the HTML for injected analytics scripts, including `static.cloudflareinsights.com`.
 
    ```bash
-   curl -sS -D - -o /dev/null -H 'Sec-Fetch-Mode: navigate' \
+   curl -sS -i -H 'Sec-Fetch-Mode: navigate' \
      https://vnas-stats.com/unwrapped/2026/share/header-check
    ```
 
-3. Set `VNAS_UNWRAPPED_SHARE_ORIGIN=https://vnas-stats.com` on the API and redeploy. It must match the login success origin exactly. Verify the same privacy headers on the API share response.
-4. Create a link for your own account with a small selection of fields. Open it signed out, check the fields, edit, replace and revoke it. Verify the old URLs stop working. Only the token hash is stored. The full URL is returned once.
+3. Set `VNAS_UNWRAPPED_SHARE_ORIGIN=https://vnas-stats.com` as a runtime variable on the API and redeploy it. It must match the login success origin exactly. Check both routes signed out.
+
+   ```bash
+   for path in me/shares share/header-check; do
+     curl -sS -D - -o /dev/null "https://api.vnas-stats.com/v1/unwrapped/2026/$path" |
+       grep -iE '^(HTTP/|cache-control:|referrer-policy:|x-robots-tag:)'
+   done
+   ```
+
+   Expect `401` for management and `404` for the dummy recipient token. Both should include the cache, referrer and robots protections. A `404` on management suggests the sharing routes are still disabled.
+4. Sign in and open **My year → Share my Unwrapped** (or **Share** on mobile). Pick a few fields, select **Preview shared recap**, then **Create public link**. Copy the URL before closing. Open it signed out, check the fields, edit, replace and revoke it. Verify the old URLs stop working. Only the token hash is stored. The full URL is returned once.
 
 To disable all public links, remove the variable and redeploy the API. This also disables management routes. Stored links remain in the database and can work again when re-enabled. Revoke compromised links. Downloaded images cannot be recalled.
 
