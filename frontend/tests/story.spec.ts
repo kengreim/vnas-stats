@@ -124,8 +124,16 @@ test("mobile sharing stays in reach and closes without publishing", async ({ pag
   await expect(share).toBeInViewport({ ratio: 1 });
   expect(requests).toEqual([]);
   await share.click();
-  const dialog = page.getByRole("dialog", { name: "Share a public link" });
+  const dialog = page.getByRole("dialog", { name: "Share my Unwrapped" });
   await expect(dialog.getByLabel("Active days", { exact: true })).toBeChecked();
+  await expect(dialog.getByRole("checkbox", { checked: false })).toHaveCount(0);
+  await expect(dialog.getByLabel("Positions percentile")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Deselect all" }).click();
+  await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await expect(dialog.getByText("Preview shared recap")).toBeDisabled();
+  await expect(dialog.getByText("Copy PNG")).toBeDisabled();
+  await dialog.getByRole("button", { name: "Select all" }).click();
+  await expect(dialog.getByRole("checkbox", { checked: true })).toHaveCount(12);
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(share).toBeFocused();
@@ -136,6 +144,98 @@ test("mobile sharing stays in reach and closes without publishing", async ({ pag
   await expect(dialog).toContainText("Public links are disabled");
   await dialog.getByRole("button", { name: "Close link settings" }).click();
   await expect(dialog).toBeHidden();
+});
+
+test("Copy PNG pastes only the selected stats without publishing a link", async ({
+  page,
+  context,
+}) => {
+  test.skip(!db, "Run pnpm test:postgres for the real preview endpoint");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: site });
+  await login(page);
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/me/shares") && request.method() !== "OPTIONS")
+      requests.push(request.method() + " " + request.url().slice(base.length));
+  });
+  await page.getByRole("button", { name: "Share my Unwrapped" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Deselect all" }).click();
+  await dialog.getByLabel("Time on position").check();
+  await dialog.getByLabel("Top callsigns").check();
+  // Inspect the actual canvas text without relying on OCR or platform fonts.
+  await page.evaluate(() => {
+    const drawn: string[] = [];
+    const original = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (value, ...args) {
+      drawn.push(value);
+      document.body.dataset.posterText = drawn.join("\n");
+      original.call(this, value, ...args);
+    };
+  });
+  await dialog.getByRole("button", { name: "Copy PNG" }).click();
+  await expect(dialog.getByRole("status")).toContainText("PNG copied");
+  const text = await page.locator("body").getAttribute("data-poster-text");
+  expect(text).toContain("25h 0m");
+  expect(text).toContain("OAK_TWR · 14h 30m");
+  expect(text).toContain("YTD · DEC 16, 12:00 UTC");
+  expect(text).not.toMatch(/Active days|1234567|16:20|percentile|share\//i);
+  expect(requests).toEqual(["GET /2026/me/shares", "POST /2026/me/shares/preview"]);
+  await expect(dialog.getByText("Create public link")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    const chat = document.createElement("div");
+    chat.contentEditable = "true";
+    chat.id = "chat";
+    document.body.append(chat);
+    chat.focus();
+  });
+  await page.keyboard.press("Control+v");
+  await expect(page.locator("#chat img")).toHaveJSProperty("naturalWidth", 1080);
+});
+
+test("the preview can be saved if clipboard access is denied and expires on selection changes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 700 });
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator.clipboard, "write", {
+      value: () => Promise.reject(new Error("denied")),
+    }),
+  );
+  await page.route(base + "/2026/me/shares", (route) => route.fulfill({ headers, json: [] }));
+  let previews = 0;
+  await page.route(base + "/2026/me/shares/preview", (route) => {
+    previews++;
+    return route.fulfill({
+      headers,
+      json: { year: 2026, cutoff: report.cutoff, stats: { totalSeconds: 90000, activeDays: 4 } },
+    });
+  });
+  await login(page);
+  await page.getByRole("button", { name: "Share my Unwrapped" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Deselect all" }).click();
+  await dialog.getByLabel("Time on position").check();
+  await dialog.getByLabel("Active days", { exact: true }).check();
+  await dialog.getByText("Preview shared recap").click();
+  await expect(dialog.locator(".uw-projection")).toBeVisible();
+  const copy = dialog.getByRole("button", { name: "Copy PNG" });
+  await copy.click();
+  await expect(dialog.getByRole("status")).toContainText("Couldn’t copy");
+  const save = dialog.getByRole("link", { name: "Save PNG" });
+  const download = page.waitForEvent("download");
+  await save.click();
+  expect((await download).suggestedFilename()).toBe("vnas-unwrapped-2026-my-year.png");
+  expect(previews).toBe(1);
+  await dialog.getByRole("button", { name: "Select all" }).click();
+  await expect(save).toHaveCount(0);
+  await expect(dialog.locator(".uw-projection")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Deselect all" }).click();
+  await dialog.getByLabel("Time percentile").check();
+  await copy.click();
+  await expect(dialog.getByRole("status")).toContainText("Deselect Time percentile");
+  await expect(save).toHaveCount(0);
 });
 
 test("a recipient sees only previewed fields through edits, replacement and revocation", async ({
@@ -151,7 +251,11 @@ test("a recipient sees only previewed fields through edits, replacement and revo
   await expect(page.locator(".uw-story time").first()).toHaveText("Dec 16, 12:00 UTC");
   await page.getByRole("button", { name: "Share my Unwrapped" }).click();
   const editor = page.locator(".uw-editor");
-  await editor.getByLabel("Active days", { exact: true }).uncheck();
+  await editor.getByText("Preview shared recap").click();
+  await expect(editor.locator(".uw-projection dt")).toHaveCount(12);
+  await editor.getByRole("button", { name: "Deselect all" }).click();
+  await expect(editor.getByText("Create public link")).toHaveCount(0);
+  await editor.getByLabel("Time on position").check();
   await editor.getByText("Preview shared recap").click();
   await expect(editor.locator(".uw-projection")).toContainText("25h 0m");
   await expect(editor.locator(".uw-projection")).toContainText("Through Dec 16, 12:00 UTC");
@@ -180,6 +284,8 @@ test("a recipient sees only previewed fields through edits, replacement and revo
   await page.reload();
   await page.getByRole("button", { name: "Share my Unwrapped" }).click();
   await expect(editor).toContainText("The URL is shown only");
+  await expect(editor.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await expect(editor.getByLabel("Top callsigns")).not.toBeChecked();
   await expect(url).toHaveCount(0);
   await editor.getByText("Preview shared recap").click();
   page.on("dialog", (dialog) => dialog.accept());

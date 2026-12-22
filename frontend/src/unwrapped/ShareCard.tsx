@@ -1,5 +1,5 @@
 import { createSignal, createEffect, Show } from "solid-js";
-import { makePoster } from "./poster";
+import { makePoster, supportsPngCopy } from "./poster";
 import { summaryText, type Summary } from "./summary";
 
 type Image = { file: File; url: string };
@@ -9,10 +9,7 @@ export function ShareCard(props: { card: Summary; suffix?: string }) {
   const [message, setMessage] = createSignal("");
   const [failed, setFailed] = createSignal(false);
   const description = () => summaryText(props.card);
-  const supportsCopy =
-    !!navigator.clipboard?.write &&
-    typeof ClipboardItem !== "undefined" &&
-    (ClipboardItem.supports?.("image/png") ?? true);
+  const supportsCopy = supportsPngCopy();
 
   // The parent keys this component by summary. Prepare the PNG before the click so
   // clipboard.write can run within the browser's user activation window.

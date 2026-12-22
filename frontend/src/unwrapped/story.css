@@ -516,6 +516,10 @@
   }
 }
 @media (max-width: 374px) {
+  .uw-share-actions :is(button, a) {
+    padding-inline: 0.5rem;
+    font-size: 0.8125rem;
+  }
   .uw-share-button svg {
     display: none;
   }
