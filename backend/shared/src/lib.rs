@@ -32,6 +32,8 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, registry};
 
+// Reporting threshold stays fixed even when the primary recovery trigger changes.
+pub const COLLECTION_GAP_SECONDS: i32 = 65;
 pub const DATAFEED_QUEUE_NAME: &str = "vnas_stats";
 pub const ENV_VAR_PREFIX: &str = "VNAS_STATS__";
 pub const SETTINGS_FILE: &str = "Settings.toml";
