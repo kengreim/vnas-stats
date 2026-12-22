@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <clipPath id="tile">
+    <rect width="64" height="64" rx="14"/>
+  </clipPath>
+  <g clip-path="url(#tile)">
+    <path fill="#0b2c5d" d="M0 0h64v64H0z"/>
+    <g transform="translate(34 30) rotate(-45) scale(.166) translate(-507 -185)">
+      <path fill="#dc374f" d="M130 115H353V255H130Z"/>
+      <path fill="#fff" d="M130 162H353V208H130Z"/>
+      <!-- Aircraft traced from images/logo.png in the original logo coordinates. -->
+      <path fill="#fff" stroke="#0b2c5d" stroke-width="22" stroke-linejoin="round" paint-order="stroke fill"
+        d="M447 2H467Q471 2 474 8L529 105H548C566 105 566 132 545 132L560 159H635
+           Q663 159 682 180Q687 185 682 190Q663 211 635 211H560L545 238
+           C566 238 566 265 548 265H529L474 362Q471 368 467 368H447L489 209
+           H428Q416 209 378 202L351 250Q349 255 344 255H329L345 194
+           Q314 185 345 176L329 115H344Q349 115 351 120L378 168
+           Q416 161 428 161H489Z"/>
+    </g>
+  </g>
+</svg>
