@@ -1,5 +1,8 @@
+mod archive;
 #[warn(clippy::pedantic)]
 mod model;
+#[cfg(test)]
+mod tests;
 
 use axum::Router;
 use axum::extract::State;
@@ -10,9 +13,8 @@ use chrono::{DateTime, Utc};
 use model::{FlatFacility, FlatPosition};
 
 use reqwest::Client;
-use shared::error::InitializationError;
+use shared::vnas::api::minimal::ArtccRoot;
 use shared::vnas::api::minimal::Facility as MinimalFacility;
-use shared::vnas::api::minimal::{ArtccRoot as MinimalArtccRoot, ArtccRoot};
 use shared::{init_tracing_and_oltp, initialize_db, load_config};
 use sqlx::{Pool, Postgres, Row};
 use thiserror::Error;
@@ -26,11 +28,11 @@ pub struct AxumState {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), AppError> {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (tracer_provider, meter_provider) = init_tracing_and_oltp("artcc_updater")?;
 
-    let config = load_config().map_err(InitializationError::from)?;
-    info!(name: "config.loaded", config = ?config, "config loaded");
+    let config = load_config()?;
+    info!(name: "config.loaded", "config loaded");
     let db_pool = initialize_db(&config.postgres).await?;
     let client = Client::new();
 
@@ -39,13 +41,10 @@ async fn main() -> Result<(), AppError> {
         .route("/update", get(update_data))
         .layer(TraceLayer::new_for_http())
         .with_state(AxumState { client, db_pool });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
-        .await
-        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
     axum::serve(listener, app)
         .with_graceful_shutdown(shared::shutdown_listener(None))
-        .await
-        .unwrap();
+        .await?;
 
     if let Err(e) = tracer_provider.shutdown() {
         eprintln!("failed to shut down tracer provider: {e:?}");
@@ -80,28 +79,34 @@ async fn update_data(State(state): State<AxumState>) -> impl IntoResponse {
 #[instrument(skip(client, pool))]
 async fn fetch_and_process(client: &Client, pool: &Pool<Postgres>) -> Result<(), AppError> {
     let artccs = fetch_artccs(client).await?;
-    process_artccs(pool, artccs).await?;
+    let archived = process_artccs(pool, &artccs).await?;
+    info!(
+        archived,
+        received = artccs.len(),
+        "archived ARTCC configuration changes"
+    );
     Ok(())
 }
 
 #[instrument(skip(client))]
-async fn fetch_artccs(client: &Client) -> Result<Vec<MinimalArtccRoot>, AppError> {
+async fn fetch_artccs(client: &Client) -> Result<Vec<archive::Configuration>, AppError> {
     debug!(name: "vnas.data.fetch.started" ,"fetching all ARTCCs data from vNAS API");
-    let resp = client
+    let bytes = client
         .get(shared::vnas::api::ALL_ARTCCS_ENDPOINT)
         .send()
         .await?
         .error_for_status()?
-        .json::<Vec<MinimalArtccRoot>>()
+        .bytes()
         .await?;
+    let resp = tokio::task::spawn_blocking(move || archive::parse(&bytes)).await??;
     debug!(name: "vnas.data.fetch.completed", len = resp.len(), "fetched ARTCCs from vNAS API");
 
     Ok(resp)
 }
 
 async fn find_artccs_to_update<'a>(
-    pool: &'a Pool<Postgres>,
-    artccs: &'a [MinimalArtccRoot],
+    conn: &mut sqlx::PgConnection,
+    artccs: &'a [archive::Configuration],
 ) -> Result<Vec<&'a ArtccRoot>, AppError> {
     let existing_artccs = sqlx::query(
         r#"
@@ -110,7 +115,7 @@ async fn find_artccs_to_update<'a>(
         WHERE facility_type = 'Artcc'
         "#,
     )
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?
     .into_iter()
     .map(|row| {
@@ -122,6 +127,7 @@ async fn find_artccs_to_update<'a>(
 
     Ok(artccs
         .iter()
+        .map(|config| &config.directory)
         .filter(move |a| match existing_artccs.get(&a.id) {
             None => true,
             Some(stored_last_updated_at) => a.last_updated_at > *stored_last_updated_at,
@@ -132,12 +138,14 @@ async fn find_artccs_to_update<'a>(
 #[instrument(skip(pool, artccs))]
 async fn process_artccs(
     pool: &Pool<Postgres>,
-    artccs: Vec<MinimalArtccRoot>,
-) -> Result<(), AppError> {
+    artccs: &[archive::Configuration],
+) -> Result<usize, AppError> {
     let mut facilities = Vec::new();
     let mut positions = Vec::new();
 
-    let artccs_to_update = find_artccs_to_update(pool, &artccs).await?;
+    let mut tx = pool.begin().await?;
+    let archived = archive::record(&mut tx, artccs).await?;
+    let artccs_to_update = find_artccs_to_update(&mut tx, artccs).await?;
     let updated_artcc_ids = artccs_to_update
         .iter()
         .map(|a| a.id.to_owned())
@@ -158,8 +166,6 @@ async fn process_artccs(
             &mut positions,
         );
     }
-
-    let mut tx = pool.begin().await?;
 
     for facility in &facilities {
         sqlx::query(
@@ -281,7 +287,7 @@ async fn process_artccs(
     }
 
     tx.commit().await?;
-    Ok(())
+    Ok(archived)
 }
 
 fn collect_facility_tree(
@@ -328,10 +334,18 @@ fn collect_facility_tree(
 
 #[derive(Debug, Error)]
 enum AppError {
-    #[error("initialization error: {0}")]
-    Initialization(#[from] InitializationError),
     #[error("network or fetch error: {0}")]
     Fetch(#[from] reqwest::Error),
     #[error("database error: {0}")]
     Db(#[from] sqlx::Error),
+    #[error("invalid ARTCC configuration JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("expected a nonempty set of unique ARTCC IDs")]
+    InvalidRoots,
+    #[error("ARTCC parsing task failed: {0}")]
+    Task(#[from] tokio::task::JoinError),
+    #[error("ARTCC compression failed: {0}")]
+    Compression(#[from] std::io::Error),
+    #[error("ARTCC payload too large: {0}")]
+    Size(#[from] std::num::TryFromIntError),
 }

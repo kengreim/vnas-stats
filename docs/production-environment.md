@@ -79,12 +79,41 @@ Only the fetchers need R2 credentials. The processor needs no additional volume.
 
 ## ARTCC updater in Coolify
 
-Use `ArtccUpdater.Dockerfile`. Keep the log level at `warn` because this service logs its configuration, including its database URI, at INFO.
+Use `ArtccUpdater.Dockerfile`. Follow the [configuration archive rollout](#artcc-configuration-archive-rollout) when upgrading. Older images log the database URI at INFO, so keep them at `warn`.
 
 ```dotenv
 VNAS_STATS__POSTGRES__CONNECTION_STRING=postgres://USER:PASSWORD@HOST:5432/DATABASE
 RUST_LOG=warn
 ```
+
+### ARTCC configuration archive rollout
+
+1. Redeploy the datafeed processor from the revision containing the [snapshot migration](../backend/shared/migrations/20261226000000_artcc_configuration_snapshots.sql). It applies the migration at startup. Leave both fetchers running. Verify that `SELECT to_regclass('public.artcc_configuration_snapshots');` returns the table name.
+2. If the updater uses a separate restricted database role, grant it `SELECT` and `INSERT` on `public.artcc_configuration_snapshots` in addition to its existing directory privileges. The API needs no archive access.
+3. Redeploy the ARTCC updater from the same revision. Keep the existing scheduled task. In the updater container run the following once to capture the baseline immediately.
+
+```sh
+wget -qO- http://127.0.0.1:3000/update
+```
+
+4. Verify coverage and storage in PostgreSQL. The first successful update should create one snapshot per ARTCC returned by vNAS, including those already current in the directory. The second query flags any active ARTCC without a snapshot.
+
+```sql
+SELECT count(DISTINCT artcc_id) AS artccs, count(*) AS snapshots,
+       max(captured_at) AS last_change,
+       pg_size_pretty(sum(octet_length(payload_compressed))) AS compressed
+FROM artcc_configuration_snapshots;
+
+SELECT id FROM facilities f
+WHERE facility_type = 'Artcc' AND is_active
+  AND NOT EXISTS (SELECT FROM artcc_configuration_snapshots s WHERE s.artcc_id = f.id);
+```
+
+The updater compares each complete document with the most recent snapshot for that ARTCC. It hashes the compact JSON with SHA-256 before Zstandard compression. Object key order and whitespace are ignored. Array order, source timestamps and fields outside the directory DTO count as changes. Reverting to a previous configuration creates a new snapshot. Directory updates still use the source timestamp. Both writes commit together.
+
+`source_updated_at` is the upstream `lastUpdatedAt`. Use `captured_at` and then `id` to order observations. Unchanged runs add no rows, so check the scheduled task for liveness. The archive covers successful updates from rollout onward. Changes between runs may be missed. Include the table in database backups and monitor growth. There is no automatic expiry.
+
+To pause archival, roll back only the updater to its previous connect-only build with `RUST_LOG=warn`. Keep the migration and processor in place. No new environment variables, volumes or services are required.
 
 ## Data API in Coolify
 
