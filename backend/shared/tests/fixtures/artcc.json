@@ -1,0 +1,48 @@
+{
+  "id": "ZOA",
+  "lastUpdatedAt": "2026-12-26T00:00:00Z",
+  "aliasesLastUpdatedAt": "2026-12-25T00:00:00Z",
+  "visibilityCenters": [],
+  "videoMaps": [],
+  "autoAtcRules": [],
+  "transceivers": [
+    {
+      "id": "radio", "name": "Test", "rco": true,
+      "location": {"lat": 37.6, "lon": -122.4},
+      "heightMslMeters": 8, "heightAglMeters": 3
+    }
+  ],
+  "airspaceConfigurations": [
+    {
+      "id": "config", "name": "Example", "isPublished": false,
+      "sectorAssignments": [
+        {"owningSectorId": "01", "assignedIds": ["02", "NCT"], "favOverrides": [], "excludedFavs": []}
+      ]
+    }
+  ],
+  "facility": {
+    "id": "ZOA", "type": "Artcc", "name": "Oakland",
+    "neighboringFacilityIds": [], "nonNasFacilityIds": [], "positions": [],
+    "childFacilities": [{
+      "id": "NCT", "type": "Tracon", "name": "NorCal",
+      "neighboringFacilityIds": [], "nonNasFacilityIds": [], "positions": [],
+      "starsConfiguration": {
+        "areas": [], "internalAirports": [], "beaconCodeBanks": [], "rpcs": [],
+        "primaryScratchpadRules": [], "secondaryScratchpadRules": [],
+        "rnavPatterns": [], "allow4CharacterScratchpad": false,
+        "starsHandoffIds": [], "videoMapIds": [], "mapGroups": [],
+        "tcps": [{"id": "tcp", "subset": 2, "sectorId": "A"}]
+      },
+      "childFacilities": [{
+        "id": "SFO", "type": "Atct", "name": "San Francisco",
+        "childFacilities": [], "neighboringFacilityIds": [], "nonNasFacilityIds": [],
+        "positions": [{
+          "id": "tower", "name": "Local", "shortName": "LC", "starred": true,
+          "callsign": "SFO_TWR", "radioName": "Tower", "frequency": 120500000,
+          "transceiverIds": ["radio"],
+          "starsConfiguration": {"tcpId": "tcp", "areaId": "area", "colorSet": "Tcw"}
+        }]
+      }]
+    }]
+  }
+}

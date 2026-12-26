@@ -111,6 +111,8 @@ WHERE facility_type = 'Artcc' AND is_active
 
 The updater compares each complete document with the most recent snapshot for that ARTCC. It hashes the compact JSON with SHA-256 before Zstandard compression. Object key order and whitespace are ignored. Array order, source timestamps and fields outside the directory DTO count as changes. Reverting to a previous configuration creates a new snapshot. Directory updates still use the source timestamp. Both writes commit together.
 
+If the archive is already deployed, the expanded configuration DTOs require only an ARTCC updater redeploy. No new migration or settings are needed. On each `/update`, the updater checks the full configuration and logs `unrecognized vNAS ARTCC configuration schema` for unknown fields or incompatible data. It warns once per field path per process, up to 128 paths. The warning includes the first affected ARTCC and the field path. Review its archived configuration when updating the DTOs. These checks are advisory. The existing directory fields must still parse successfully.
+
 `source_updated_at` is the upstream `lastUpdatedAt`. Use `captured_at` and then `id` to order observations. Unchanged runs add no rows, so check the scheduled task for liveness. The archive covers successful updates from rollout onward. Changes between runs may be missed. Include the table in database backups and monitor growth. There is no automatic expiry.
 
 To pause archival, roll back only the updater to its previous connect-only build with `RUST_LOG=warn`. Keep the migration and processor in place. No new environment variables, volumes or services are required.

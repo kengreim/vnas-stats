@@ -1,6 +1,7 @@
 mod archive;
 #[warn(clippy::pedantic)]
 mod model;
+mod schema;
 #[cfg(test)]
 mod tests;
 

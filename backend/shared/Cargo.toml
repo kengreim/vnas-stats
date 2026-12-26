@@ -24,5 +24,6 @@ reqwest.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+serde_ignored = "0.1"
 reqwest.workspace = true
 tokio.workspace = true
