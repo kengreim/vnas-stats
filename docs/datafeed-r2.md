@@ -43,6 +43,14 @@ While waiting, the primary keeps saving live polls to its persistent volume and 
 
 The primary preserves capture time as `created_at`, independent of `updatedAt`. The processor keeps every poll and applies each distinct feed version once. A poll arriving after the last staging scan goes into the next batch. The processor also checks every five seconds if a notification is missed.
 
+## Controller feed compatibility
+
+The processor and both fetchers use the [same feed DTOs](../backend/shared/src/vnas/datafeed.rs). Redeploy all three to update validation, starting with the processor. The controller DTO update alone requires no new tables or configuration. Older snapshots can omit `positionShortName` and `assumedTcps`. A missing TCP list is unknown, while an empty list means the feed reported no assumed TCPs.
+
+Additional JSON fields and new role, position type and facility type strings are accepted. The original JSON remains in the backup and PostgreSQL archives. Search processor logs for `unrecognized vNAS controller feed schema` and inspect `field` and `kind`. Warnings are limited to one per field path per process lifetime, up to 128 paths. They omit field values. Datafeed session calculations still use the primary position.
+
+Both rating fields remain constrained by PostgreSQL's `user_rating` enum. A new rating or an incompatible change to a required field can still block feed validation. Check both fetchers for validation errors before assuming a backup can fill such a gap.
+
 ## Audit trail
 
 `datafeed_recoveries` stores one record per pair of production poll boundaries. The first attempt records detection and subsequent attempts increment the same row. While `published_at` is null, the processor has no completed release for that window. On commit, the row records the observed backup timestamp, threshold settings, imported poll IDs and count, severity, maximum interval and every remaining interval over the trigger. Each remaining interval has UTC start and end times and a duration in microseconds. The table contains no payloads. The regular polling path adds no audit rows.

@@ -1,0 +1,42 @@
+{
+  "updatedAt": "2026-12-26T00:00:15.1234567Z",
+  "controllers": [{
+    "artccId": "ZOA",
+    "primaryFacilityId": "NCT",
+    "primaryPositionId": "nct-1",
+    "role": "Controller",
+    "positions": [{
+      "facilityId": "NCT",
+      "facilityName": "NorCal",
+      "positionId": "nct-1",
+      "positionName": "Approach",
+      "positionShortName": "APP",
+      "positionType": "Tracon",
+      "radioName": "NorCal Approach",
+      "defaultCallsign": "TEST_APP",
+      "frequency": 123450000,
+      "isPrimary": true,
+      "isActive": true,
+      "eramData": null,
+      "starsData": {
+        "subset": 1,
+        "sectorId": "T",
+        "areaId": "area-1",
+        "assumedTcps": ["1T", "1Z"]
+      }
+    }],
+    "isActive": true,
+    "isObserver": false,
+    "loginTime": "2026-12-26T00:00:00Z",
+    "vatsimData": {
+      "cid": "1234567",
+      "realName": "Fixture",
+      "controllerInfo": "",
+      "userRating": "Controller1",
+      "requestedRating": "Student3",
+      "callsign": "TEST_APP",
+      "facilityType": "ApproachDeparture",
+      "primaryFrequency": 123450000
+    }
+  }]
+}

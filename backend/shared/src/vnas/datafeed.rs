@@ -42,19 +42,25 @@ pub struct Controller {
     pub vatsim_data: VatsimData,
 }
 
-#[derive(Serialize, Deserialize, Copy, Clone, Debug)]
+// Keep future string variants intact for diagnostics and reserialization.
+// Malformed values (null, numbers, etc.) still fail validation.
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum Role {
     Observer,
     Controller,
     Student,
     Instructor,
+    #[serde(untagged)]
+    Unknown(String),
 }
 
-#[derive(Serialize, Deserialize, Copy, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum PositionType {
     Artcc,
     Tracon,
     Atct,
+    #[serde(untagged)]
+    Unknown(String),
 }
 
 #[derive(Serialize, Deserialize, Copy, Clone, Debug)]
@@ -86,7 +92,7 @@ pub struct VatsimData {
     pub primary_frequency: i32,
 }
 
-#[derive(Serialize, Deserialize, Debug, Copy, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum VatsimFacilityType {
     Observer,
     FlightServiceStation,
@@ -95,6 +101,8 @@ pub enum VatsimFacilityType {
     Tower,
     ApproachDeparture,
     Center,
+    #[serde(untagged)]
+    Unknown(String),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -104,6 +112,7 @@ pub struct Position {
     pub facility_name: String,
     pub position_id: String,
     pub position_name: String,
+    pub position_short_name: Option<String>,
     pub position_type: PositionType,
     pub radio_name: String,
     pub default_callsign: String,
@@ -126,4 +135,8 @@ pub struct StarsPositionData {
     pub subset: i32,
     pub sector_id: String,
     pub area_id: String,
+    // Older feeds may omit this list. Preserve the distinction between
+    // unavailable information and an explicitly empty set of assignments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assumed_tcps: Option<Vec<String>>,
 }
