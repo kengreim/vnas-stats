@@ -22,6 +22,8 @@ pub enum QueryError {
     Compress(#[from] std::io::Error),
     #[error("payload too large: {0}")]
     PayloadTooLarge(#[from] TryFromIntError),
+    #[error("conflicting payload for quarantined feed version, queue record {0}")]
+    StaleConflict(Uuid),
 }
 
 // pub async fn get_all_controller_sessions(
@@ -143,6 +145,57 @@ where
     .await
     .map(|_| ())
     .map_err(QueryError::from)
+}
+
+/// Record a poll older than the last applied version under the ingestion
+/// lock. Return true only on the first observation of a stale version.
+pub async fn record_older_poll(
+    conn: &mut sqlx::PgConnection,
+    message: &QueuedDatafeed,
+    high_water: DateTime<Utc>,
+) -> Result<bool, QueryError> {
+    let known: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM datafeed_payloads WHERE updated_at = $1")
+            .bind(message.updated_at)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if let Some(id) = known {
+        insert_datafeed_message(conn, message.id, id, message.created_at, Utc::now()).await?;
+        return Ok(false);
+    }
+
+    let inserted = sqlx::query(
+        "INSERT INTO datafeed_stale_payloads (updated_at, payload)
+         VALUES ($1, $2) ON CONFLICT (updated_at) DO NOTHING",
+    )
+    .bind(message.updated_at)
+    .bind(&message.payload)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected()
+        == 1;
+
+    // A repeat must refer to the same document. Never silently attribute
+    // a different payload to a previously quarantined timestamp.
+    let recorded = sqlx::query(
+        "INSERT INTO datafeed_messages
+           (id, queue_id, enqueued_at, processed_at, stale_updated_at, stale_high_water)
+         SELECT $1, $2, $3, $4, updated_at, $5 FROM datafeed_stale_payloads
+         WHERE updated_at = $6 AND payload = $7",
+    )
+    .bind(Uuid::now_v7())
+    .bind(message.id)
+    .bind(message.created_at)
+    .bind(Utc::now())
+    .bind(high_water)
+    .bind(message.updated_at)
+    .bind(&message.payload)
+    .execute(conn)
+    .await?;
+    if recorded.rows_affected() != 1 {
+        return Err(QueryError::StaleConflict(message.id));
+    }
+    Ok(inserted)
 }
 
 #[instrument(level = "debug", skip(executor))]

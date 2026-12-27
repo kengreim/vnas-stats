@@ -9,7 +9,7 @@ mod metrics;
 use crate::database::queries::{
     complete_controller_sessions, delete_queued_datafeed, fetch_datafeed_batch,
     insert_controller_session, insert_datafeed_message, insert_session_activity_stats,
-    update_active_controller_session, update_callsign_session_last_seen,
+    record_older_poll, update_active_controller_session, update_callsign_session_last_seen,
     update_position_session_last_seen, upsert_datafeed_payload,
 };
 use crate::error::{BacklogProcessingError, PayloadProcessingError, ProcessorMainError};
@@ -289,7 +289,7 @@ async fn process_pending_datafeeds(
             sqlx::query_scalar("SELECT max(updated_at) FROM datafeed_payloads")
                 .fetch_one(&mut *tx)
                 .await?;
-        let mut latest = None;
+        let mut quarantined = Vec::new();
         for message in messages {
             let parsed = serde_json::from_value::<DatafeedRoot>(message.payload.clone());
             let datafeed_root = match parsed {
@@ -305,11 +305,21 @@ async fn process_pending_datafeeds(
                 return Err(BacklogProcessingError::TimestampMismatch(message.id));
             }
             // Upsert payload; if not inserted (already seen), skip session processing.
+            // A late poll still counts as a check. Only versions already
+            // applied to sessions may refer to the normal payload archive.
+            if let Some(last) = high_water.filter(|last| message.updated_at < *last) {
+                if record_older_poll(tx.as_mut(), &message, last).await? {
+                    quarantined.push((message.id, message.created_at, message.updated_at, last));
+                }
+                delete_queued_datafeed(tx.as_mut(), message.id).await?;
+                continue;
+            }
+
             let (payload_id, new_payload) =
                 upsert_datafeed_payload(tx.as_mut(), &message, &metrics.datafeeds).await?;
 
             if new_payload {
-                if high_water.is_some_and(|last| message.updated_at < last) {
+                if high_water.is_some_and(|last| message.updated_at <= last) {
                     return Err(BacklogProcessingError::OutOfOrder(message.id));
                 }
                 high_water = Some(message.updated_at);
@@ -335,11 +345,17 @@ async fn process_pending_datafeeds(
             )
             .await?;
             delete_queued_datafeed(tx.as_mut(), message.id).await?;
-            latest = Some(datafeed_root.updated_at);
         }
 
         tx.commit().await.map_err(BacklogProcessingError::from)?;
-        status.write().last_processed = latest;
+        status.write().last_processed = high_water;
+        for (queue_id, captured_at, updated_at, high_water) in quarantined {
+            warn!(
+                name: "datafeed.stale_version",
+                %queue_id, %captured_at, %updated_at, %high_water,
+                "archived stale datafeed without changing sessions"
+            );
+        }
     }
 
     Ok(())
@@ -645,3 +661,6 @@ async fn process_datafeed_payload(
 
 #[cfg(test)]
 mod recovery_test;
+
+#[cfg(test)]
+mod stale_test;

@@ -80,11 +80,9 @@ impl Primary {
         let mut tx = self.db.begin().await?;
         let (enabled, _) = ingestion::lock(&mut tx).await?;
         ensure!(enabled, "ingestion was disabled");
-        let stale: bool = sqlx::query_scalar("SELECT EXISTS (
-            SELECT FROM staged s WHERE s.updated_at < (SELECT max(updated_at) FROM datafeed_payloads)
-            AND NOT EXISTS (SELECT FROM datafeed_payloads p WHERE p.updated_at=s.updated_at))")
-            .fetch_one(&mut *tx).await?;
-        ensure!(!stale, "unseen feed version predates processed history");
+        // Deliver older versions too. The processor compares them with the
+        // committed history while holding the ingestion lock. A stale poll
+        // must not pin the live spool or prevent an R2 window from publishing.
         let conflict: bool = sqlx::query_scalar(
             "SELECT EXISTS (
             SELECT updated_at FROM (

@@ -7,7 +7,7 @@
 3. Let the processor migrate first. Block queue consumption before the first batch and between batches until the primary owns a dedicated PostgreSQL session and has completed reconciliation. Serialize processors and primary transitions on a singleton row. A second primary must never publish. Disconnects release the primary lock. A stale readiness flag alone cannot authorize processing.
 4. Initialize the checkpoint from both pending and archived polls. Detect gaps between that checkpoint and local polls, including after PostgreSQL downtime without a process restart. Read R2 only for a gap. Require evidence the serial uploader advanced past the right boundary, validate the contents and spacing, and take only polls strictly inside the gap. Keep fetching while recovering.
 5. Load recovered and live polls into a private temporary table. Atomically enqueue the complete set, advance the checkpoint, enable consumption and notify the processor. Delete acknowledged spool files only after commit. A failed attempt leaves the checkpoint untouched. A retry after a lost commit response skips acknowledged files.
-6. Process versions by feed timestamp with deterministic ties. Refuse a previously unseen version older than processed history. Commit session state, activity, the payload, message history and dequeue together. Test with synthetic data, a disposable PostgreSQL database and an isolated object store before rollout.
+6. Process versions by feed timestamp with deterministic ties. Apply only strictly newer versions to sessions. Record previously unseen older versions in the [stale feed archive](#stale-feed-versions). Commit payload storage, message history, any session and activity changes, and dequeue together.
 
 ## Configuration
 
@@ -37,11 +37,38 @@ Production checks elapsed time when the next poll arrives. With 15-second pollin
 
 1. Find and validate a backup object captured at or after the first resumed live poll. The [R2 S3 API](https://developers.cloudflare.com/r2/api/s3/api/) supports listing after a key, so the upload can occur hours later. With one serial uploader, this establishes that earlier queued uploads have finished.
 2. List all intervening UTC hours. Validate and stage every available object strictly between the production polls. Measure spacing between consecutive polls, including the two boundaries. If there are no objects inside a confirmed window, the entire interval counts as a remaining gap.
-3. Stage buffered live polls and publish in one transaction. Duration alone never blocks release. A failed listing, a missing confirmation, a failed download, a corrupt object, a conflicting version or an unseen version older than history still prevents processing. A long outage with continuous backup coverage can recover with severity `ok`.
+3. Stage buffered live polls and publish in one transaction. Duration alone never blocks release. A failed listing, a missing confirmation, a failed download, a corrupt object or conflicting versions in staging and the queue still block publication. A long outage with continuous backup coverage can recover with severity `ok`.
 
 While waiting, the primary keeps saving live polls to its persistent volume and agents keeps uploading independently. Delivery retries every ten seconds. If the backup VM stays offline, processing can wait indefinitely for confirmation. Check disk space and restore the uploader. Expired objects and changes unseen by both collectors cannot be reconstructed.
 
-The primary preserves capture time as `created_at`, independent of `updatedAt`. The processor keeps every poll and applies each distinct feed version once. A poll arriving after the last staging scan goes into the next batch. The processor also checks every five seconds if a notification is missed.
+The primary preserves capture time as `created_at`, independent of `updatedAt`. A poll arriving after the last staging scan goes into the next batch. The processor also checks every five seconds if a notification is missed.
+
+## Stale feed versions
+
+**Rollout in Coolify.** Redeploy the datafeed processor first and let it apply the [stale feed migration](../backend/shared/migrations/20261227010000_stale_datafeeds.sql). Verify that `SELECT to_regclass('public.datafeed_stale_payloads');` returns the table name. Then redeploy the primary fetcher. An older primary can still block delivery on a stale version. The backup, API and frontend need no changes. Keep the existing volumes and environment variables.
+
+The processor compares each valid poll with the latest version already applied to sessions under the ingestion lock. This covers live polls, R2 recoveries and direct queue inserts. Capture time still determines collection gaps.
+
+| Upstream timestamp | Result |
+| --- | --- |
+| First or strictly newer version | Apply the update and advance the latest version, including for an empty feed. |
+| Previously applied timestamp | Record a repeat against the existing payload. |
+| Older timestamp never applied | Keep the complete JSON in `datafeed_stale_payloads` and link the poll to it. Leave sessions, activity snapshots and the latest version unchanged. |
+
+Each quarantined poll remains in `datafeed_messages` with a null `payload_id`, its `stale_updated_at` and the latest applied timestamp in `stale_high_water`. Count checks using the message table directly. The API counts these polls as checks and excludes them from updates. The regular payload archive used for historical session replay stays unchanged. No historical rows are rewritten.
+
+The processor emits a structured `datafeed.stale_version` warning after commit for the first occurrence of each quarantined version. Repeats of that document share the same archive row. A different document at the same quarantined timestamp, malformed data or a mismatch between the queue and payload timestamps still requires investigation.
+
+Inspect recent incidents without exposing controller data.
+
+```sql
+SELECT queue_id, enqueued_at AS captured_at, processed_at,
+       stale_updated_at AS upstream_time, stale_high_water AS latest_applied,
+       stale_high_water - stale_updated_at AS regression
+FROM datafeed_messages
+WHERE stale_updated_at IS NOT NULL
+ORDER BY processed_at DESC LIMIT 20;
+```
 
 ## Audit trail
 

@@ -80,9 +80,18 @@ async fn ha_processor(pool: PgPool) -> Result<(), sqlx::Error> {
     )
     .execute(&pool)
     .await?;
-    assert!(matches!(
-        drain().await,
-        Err(BacklogProcessingError::OutOfOrder(_))
-    ));
+    drain().await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM datafeed_messages WHERE stale_updated_at IS NOT NULL"
+        )
+        .fetch_one(&pool)
+        .await?,
+        1
+    );
+    assert_eq!(
+        latest.read().last_processed,
+        Some("2026-01-01T00:00:45Z".parse().unwrap())
+    );
     Ok(())
 }
