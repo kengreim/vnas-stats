@@ -1,6 +1,7 @@
 mod daily;
 #[warn(clippy::pedantic)]
 mod database;
+mod enrichment;
 mod error;
 mod helpers;
 mod logging;
@@ -45,6 +46,18 @@ use uuid::Uuid;
 
 #[tokio::main]
 async fn main() -> Result<(), ProcessorMainError> {
+    if let Some(command) = std::env::args().nth(1) {
+        if command != "backfill-sessions" || std::env::args().len() != 2 {
+            return Err(
+                std::io::Error::other("usage: datafeed_processor [backfill-sessions]").into(),
+            );
+        }
+        let config = load_config().map_err(InitializationError::from)?;
+        let pool = initialize_db(&config.postgres).await?;
+        return enrichment::backfill::run(&pool)
+            .await
+            .map_err(ProcessorMainError::Backfill);
+    }
     let (tracer_provider, meter_provider) = init_tracing_and_oltp("datafeed_processor")?;
 
     // Set up config
@@ -293,7 +306,7 @@ async fn process_pending_datafeeds(
         let mut latest = None;
         for message in messages {
             let parsed = schema::decode(&message.payload);
-            let datafeed_root = match parsed {
+            let mut datafeed_root = match parsed {
                 Ok(root) => root,
                 Err(e) => {
                     tx.rollback().await?;
@@ -305,6 +318,9 @@ async fn process_pending_datafeeds(
             {
                 return Err(BacklogProcessingError::TimestampMismatch(message.id));
             }
+            // PostgreSQL stores microseconds. Normalize before serializing
+            // assignment timestamps as JSON to avoid rounding sub-microseconds.
+            datafeed_root.updated_at = message.updated_at;
             // Upsert payload; if not inserted (already seen), skip session processing.
             let (payload_id, new_payload) =
                 upsert_datafeed_payload(tx.as_mut(), &message, &metrics.datafeeds).await?;
@@ -406,6 +422,7 @@ async fn process_datafeed_payload(
                         "controller was previously tracked and has same login time, position_id and callsign"
                     );
                     controller_actions.push(ControllerAction::UpdateExisting {
+                        enriched: existing.enriched,
                         session_id: existing.controller_session_id,
                         controller: controller.clone(),
                         callsign_session_id: existing.callsign_session_id,
@@ -428,7 +445,7 @@ async fn process_datafeed_payload(
                         callsign_session_id: existing.callsign_session_id,
                         position_session_id: existing.position_session_id,
                         connected_callsign: existing.connected_callsign,
-                        reason: ControllerCloseReason::ReconnectedOrChangedPosition,
+                        reason: ControllerCloseReason::changed(&existing.login_time, controller),
                     });
                     controller_actions.push(ControllerAction::CreateNew {
                         controller: controller.clone(),
@@ -491,18 +508,25 @@ async fn process_datafeed_payload(
     }));
 
     // Second pass: Close controller sessions first to avoid unique constraint conflicts
-    let close_controller_session_ids: Vec<Uuid> = controller_actions
+    let mut assignments = enrichment::Timeline::load(tx.as_mut()).await?;
+    let (close_controller_session_ids, reasons): (Vec<_>, Vec<_>) = controller_actions
         .iter()
         .filter_map(|action| match action {
-            ControllerAction::Close { session_id, .. } => Some(*session_id),
+            ControllerAction::Close {
+                session_id, reason, ..
+            } => {
+                assignments.close(*session_id, datafeed.updated_at);
+                Some((*session_id, reason.as_str()))
+            }
             _ => None,
         })
-        .collect();
+        .unzip();
 
     if !close_controller_session_ids.is_empty() {
         let _ = complete_controller_sessions(
             &mut **tx,
             &close_controller_session_ids,
+            &reasons,
             datafeed.updated_at,
         )
         .await?;
@@ -512,6 +536,7 @@ async fn process_datafeed_payload(
     for action in &controller_actions {
         match action {
             ControllerAction::UpdateExisting {
+                enriched,
                 session_id,
                 controller,
                 callsign_session_id,
@@ -536,6 +561,10 @@ async fn process_datafeed_payload(
                     datafeed.updated_at,
                 )
                 .await?;
+                // Carry-ins from before rollout are replayed in full once closed.
+                if *enriched {
+                    assignments.observe(*session_id, controller, datafeed.updated_at);
+                }
                 active_controller_session_ids.insert(*session_id);
                 active_callsign_ids.insert(*callsign_session_id);
                 active_position_ids.insert(controller.primary_position_id.clone());
@@ -577,6 +606,7 @@ async fn process_datafeed_payload(
                     position_session_id,
                 )
                 .await?;
+                assignments.observe(controller_session_id, controller, datafeed.updated_at);
                 active_controller_session_ids.insert(controller_session_id);
                 active_callsign_ids.insert(callsign_session_id);
                 active_position_ids.insert(position_id.to_string());
@@ -585,6 +615,9 @@ async fn process_datafeed_payload(
             ControllerAction::Close { .. } => {}
         }
     }
+    assignments
+        .save_live(tx.as_mut(), datafeed.updated_at)
+        .await?;
     trace!(name: "datafeed.processed.controllers.completed", "completed processing controller sessions");
 
     let closed_callsign_session_ids = finalize_callsign_sessions(

@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 #[derive(Debug, sqlx::FromRow, Clone)]
 pub struct ActiveSessionKey {
+    pub enriched: bool,
     pub id: Uuid,
     pub cid: i32,
     pub login_time: DateTime<Utc>,

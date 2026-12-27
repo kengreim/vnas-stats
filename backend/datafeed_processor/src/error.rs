@@ -4,6 +4,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ProcessorMainError {
+    #[error("session backfill failed: {0}")]
+    Backfill(sqlx::Error),
     #[error("failed to initialize datafeed processor: {0}")]
     Initialization(#[from] InitializationError),
     #[error("failed to migrate the shared database: {0}")]

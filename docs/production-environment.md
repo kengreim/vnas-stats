@@ -67,6 +67,8 @@ With these defaults, recovery starts when consecutive production polls are more 
 
 ## Datafeed processor in Coolify
 
+See [controller session enrichment](session-enrichment.md) for the processor-only deployment, one-time replay and verification queries.
+
 Use `Processor.Dockerfile`. The processor applies all pending shared migrations, including Unwrapped. The primary role makes it wait for the fetcher to complete reconciliation before processing queued polls. This setting persists in the database once enabled. Use the [rollback procedure](datafeed-r2.md#returning-to-direct-only-operation) to disable recovery.
 
 ```dotenv

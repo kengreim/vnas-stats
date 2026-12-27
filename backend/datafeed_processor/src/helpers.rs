@@ -16,6 +16,7 @@ type Callsign<'a> = (&'a str, Option<&'a str>, &'a str);
 
 #[derive(Debug, Clone)]
 pub struct ActiveControllerState {
+    pub enriched: bool,
     pub controller_session_id: Uuid,
     pub login_time: DateTime<Utc>,
     pub callsign_session_id: Uuid,
@@ -66,6 +67,7 @@ pub async fn load_active_state(
             (
                 session.cid,
                 ActiveControllerState {
+                    enriched: session.enriched,
                     controller_session_id: session.id,
                     login_time: session.login_time,
                     callsign_session_id: session.callsign_session_id,
@@ -124,6 +126,7 @@ pub fn parse_controller_parts(
 #[derive(Clone, Debug)]
 pub enum ControllerAction {
     UpdateExisting {
+        enriched: bool,
         session_id: Uuid,
         controller: Controller,
         callsign_session_id: Uuid,
@@ -148,8 +151,28 @@ pub enum ControllerAction {
 #[derive(Clone, Debug)]
 pub enum ControllerCloseReason {
     MissingFromDatafeed,
-    ReconnectedOrChangedPosition,
+    Reconnected,
+    ChangedPrimaryPosition,
     DeactivatedPosition,
+}
+
+impl ControllerCloseReason {
+    pub fn changed(login: &DateTime<Utc>, c: &Controller) -> Self {
+        if login_times_match(login, &c.login_time) {
+            Self::ChangedPrimaryPosition
+        } else {
+            Self::Reconnected
+        }
+    }
+
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::MissingFromDatafeed => "missing_from_datafeed",
+            Self::DeactivatedPosition => "deactivated_position",
+            Self::Reconnected => "reconnected",
+            Self::ChangedPrimaryPosition => "changed_primary_position",
+        }
+    }
 }
 
 #[instrument(skip(tx, active_callsign_sessions_map))]
