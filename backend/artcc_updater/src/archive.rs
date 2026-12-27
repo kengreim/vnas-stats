@@ -28,6 +28,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Configuration>, AppError> {
             if directory.id.is_empty() || !ids.insert(directory.id.clone()) {
                 return Err(AppError::InvalidRoots);
             }
+            crate::schema::check(&root, &directory.id);
             let json = serde_json::to_vec(&root)?;
             let hash = Sha256::digest(&json).into();
             Ok(Configuration {

@@ -2,6 +2,11 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
+mod configuration;
+mod stars;
+pub use configuration::*;
+pub use stars::*;
+
 pub const ALL_ARTCCS_ENDPOINT: &str = "https://data-api.vnas.vatsim.net/api/artccs/";
 
 pub mod minimal {
@@ -42,7 +47,6 @@ pub mod minimal {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct ArtccRoot {
     pub id: String,
     pub last_updated_at: DateTime<Utc>,
@@ -52,6 +56,15 @@ pub struct ArtccRoot {
     pub video_maps: Vec<VideoMap>,
     pub transceivers: Vec<Transceiver>,
     pub auto_atc_rules: Vec<AutoAtcRule>,
+    // Older exports predate these configuration collections.
+    #[serde(default)]
+    pub restrictions: Vec<Restriction>,
+    #[serde(default)]
+    pub airport_groups: Vec<AirportGroup>,
+    #[serde(default)]
+    pub common_urls: Vec<CommonUrl>,
+    #[serde(default)]
+    pub airspace_configurations: Vec<AirspaceConfiguration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -104,7 +117,6 @@ pub enum BeaconCodeBankPriority {
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Point {
     pub lat: f64,
     pub lon: f64,
@@ -112,7 +124,6 @@ pub struct Point {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct Facility {
     pub id: String,
     #[serde(rename = "type")]
@@ -128,11 +139,11 @@ pub struct Facility {
     pub positions: Vec<Position>,
     pub neighboring_facility_ids: Vec<String>,
     pub non_nas_facility_ids: Vec<String>,
+    pub said_configuration: Option<SaidConfiguration>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct TowerCabConfiguration {
     pub video_map_id: String,
     pub default_rotation: i16,
@@ -143,7 +154,6 @@ pub struct TowerCabConfiguration {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct HoldShortRunwayPair {
     pub id: String,
     pub arrival_runway_id: String,
@@ -151,7 +161,6 @@ pub struct HoldShortRunwayPair {
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct AsdexConfiguration {
     pub video_map_id: String,
     pub default_rotation: i16,
@@ -168,7 +177,6 @@ pub struct AsdexConfiguration {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct FixRule {
     pub id: String,
     pub search_pattern: String,
@@ -177,7 +185,6 @@ pub struct FixRule {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct RunwayConfiguration {
     pub id: String,
     pub name: String,
@@ -188,7 +195,6 @@ pub struct RunwayConfiguration {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct AsdexPosition {
     pub id: String,
     pub name: String,
@@ -197,7 +203,6 @@ pub struct AsdexPosition {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct Position {
     pub id: String,
     pub name: String,
@@ -208,11 +213,11 @@ pub struct Position {
     pub stars_configuration: Option<PositionStarsConfiguration>,
     pub eram_configuration: Option<PositionEramConfiguration>,
     pub transceiver_ids: Vec<String>,
+    pub short_name: Option<String>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct TdlsConfiguration {
     pub mandatory_sid: bool,
     pub mandatory_climbout: bool,
@@ -232,11 +237,13 @@ pub struct TdlsConfiguration {
     pub local_infos: Vec<IdValPair<String, String>>,
     pub default_sid_id: Option<String>,
     pub default_transition_id: Option<String>,
+    pub dcl_op_configs_enabled: Option<bool>,
+    #[serde(default)]
+    pub op_configs: Vec<TdlsOpConfiguration>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct Sid {
     pub name: String,
     pub id: String,
@@ -245,7 +252,6 @@ pub struct Sid {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct Transition {
     pub name: String,
     pub id: String,
@@ -267,7 +273,6 @@ pub struct IdValPair<A, B> {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct FlightStripsConfiguration {
     pub strip_bays: Vec<StripBay>,
     pub external_bays: Vec<ExternalBay>,
@@ -280,7 +285,6 @@ pub struct FlightStripsConfiguration {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct StripBay {
     pub id: String,
     pub name: String,
@@ -290,7 +294,6 @@ pub struct StripBay {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct ExternalBay {
     pub facility_id: String,
     pub bay_id: String,
@@ -298,17 +301,21 @@ pub struct ExternalBay {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct PositionStarsConfiguration {
-    pub subset: i16,
-    pub sector_id: String,
+    // Current exports reference a facility TCP. Historical exports supplied
+    // the subset and sector inline. Some positions have an empty TCP ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subset: Option<i16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sector_id: Option<String>,
     pub area_id: String,
     pub color_set: StarsColorSet,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct FacilityStarsConfiguration {
     pub areas: Vec<Area>,
     pub internal_airports: Vec<String>,
@@ -322,11 +329,29 @@ pub struct FacilityStarsConfiguration {
     pub stars_handoff_ids: Vec<StarsHandoffId>,
     pub video_map_ids: Vec<String>,
     pub map_groups: Vec<MapGroup>,
+    #[serde(default)]
+    pub atpa_volumes: Vec<AtpaVolume>,
+    pub recat_enabled: Option<bool>,
+    #[serde(default)]
+    pub lists: Vec<StarsList>,
+    #[serde(default)]
+    pub configuration_plans: Vec<StarsConfigurationPlan>,
+    pub automatic_consolidation: Option<bool>,
+    #[serde(default)]
+    pub tcps: Vec<StarsTcp>,
+    #[serde(default)]
+    pub terminal_sectors: Vec<String>,
+    // Both collections were empty in every observed configuration.
+    #[serde(default)]
+    pub implied_compound_commands: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub fixes: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub route_based_coordinations: Vec<RouteBasedCoordination>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct Area {
     pub id: String,
     pub name: String,
@@ -346,7 +371,6 @@ pub struct Area {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct TowerListConfiguration {
     pub id: String,
     pub airport_id: String,
@@ -355,7 +379,6 @@ pub struct TowerListConfiguration {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct StarsBeaconCodeBank {
     pub id: String,
     #[serde(rename = "type")]
@@ -367,7 +390,6 @@ pub struct StarsBeaconCodeBank {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct Rpc {
     pub id: String,
     pub index: i16,
@@ -380,7 +402,6 @@ pub struct Rpc {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct Runway {
     pub runway_id: String,
     pub heading_tolerance: i16,
@@ -402,11 +423,12 @@ pub struct Runway {
     pub below_path_tolerance: i16,
     pub default_leader_direction: String,
     pub scratchpad_patterns: Vec<String>,
+    #[serde(default)]
+    pub secondary_scratchpad_patterns: Vec<String>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct ScratchpadRule {
     pub id: String,
     pub airport_ids: Vec<String>,
@@ -418,7 +440,6 @@ pub struct ScratchpadRule {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct StarsHandoffId {
     pub id: String,
     pub facility_id: String,
@@ -427,7 +448,6 @@ pub struct StarsHandoffId {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct MapGroup {
     pub id: String,
     pub map_ids: Vec<Option<i32>>,
@@ -436,7 +456,6 @@ pub struct MapGroup {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct FacilityEramConfiguration {
     pub nas_id: String,
     pub geo_maps: Vec<GeoMap>,
@@ -452,11 +471,13 @@ pub struct FacilityEramConfiguration {
     pub asr_sites: Vec<AsrSite>,
     pub conflict_alert_floor: i32,
     pub airport_single_chars: Vec<Airport>,
+    pub eram_data_last_updated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub sectors: Vec<EramSector>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct Airport {
     pub id: String,
     pub airport_id: String,
@@ -465,7 +486,6 @@ pub struct Airport {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct AsrSite {
     pub id: String,
     pub asr_id: String,
@@ -476,7 +496,6 @@ pub struct AsrSite {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct GeoMap {
     pub id: String,
     pub name: String,
@@ -489,7 +508,6 @@ pub struct GeoMap {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct FilterMenu {
     pub id: String,
     pub label_line1: String,
@@ -498,7 +516,6 @@ pub struct FilterMenu {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct EramBeaconCodeBank {
     pub id: String,
     pub category: BeaconCodeBankCategory,
@@ -510,7 +527,6 @@ pub struct EramBeaconCodeBank {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct NeighboringStarsConfiguration {
     pub id: String,
     pub facility_id: String,
@@ -525,7 +541,6 @@ pub struct NeighboringStarsConfiguration {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct NeighboringCaatsConfiguration {
     pub id: String,
     pub acc_id: String,
@@ -534,14 +549,12 @@ pub struct NeighboringCaatsConfiguration {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct PositionEramConfiguration {
     pub sector_id: String,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct VideoMap {
     pub id: String,
     pub name: String,
@@ -557,18 +570,17 @@ pub struct VideoMap {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct Transceiver {
     pub id: String,
     pub name: String,
     pub location: Point,
     pub height_msl_meters: f64,
     pub height_agl_meters: f64,
+    pub rco: Option<bool>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct AutoAtcRule {
     pub id: String,
     pub status: RuleStatus,
@@ -592,7 +604,6 @@ pub enum RuleStatus {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct Criteria {
     pub route_substrings: Vec<String>,
     pub exclude_route_substrings: Vec<String>,
@@ -607,7 +618,6 @@ pub struct Criteria {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct DescentCrossingRestriction {
     pub crossing_fix: String,
     pub crossing_fix_name: String,
@@ -618,7 +628,6 @@ pub struct DescentCrossingRestriction {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct DescentRestriction {
     pub crossing_line: Vec<Point>,
     pub altitude_constraint: AltitudeConstraint,
@@ -628,7 +637,6 @@ pub struct DescentRestriction {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct AltitudeConstraint {
     pub value: i64,
     pub transition_level: i16,
@@ -639,7 +647,6 @@ pub struct AltitudeConstraint {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct AltimeterStation {
     pub station_id: String,
     pub station_name: String,
@@ -647,7 +654,6 @@ pub struct AltimeterStation {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct DescendVia {
     pub crossing_line: Vec<Point>,
     pub star_name: String,
@@ -656,7 +662,6 @@ pub struct DescendVia {
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
 pub struct SpeedConstraint {
     pub value: i64,
     pub is_mach: bool,
