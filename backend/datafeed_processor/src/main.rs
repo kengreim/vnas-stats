@@ -5,6 +5,7 @@ mod error;
 mod helpers;
 mod logging;
 mod metrics;
+mod schema;
 
 use crate::database::queries::{
     complete_controller_sessions, delete_queued_datafeed, fetch_datafeed_batch,
@@ -291,7 +292,7 @@ async fn process_pending_datafeeds(
                 .await?;
         let mut latest = None;
         for message in messages {
-            let parsed = serde_json::from_value::<DatafeedRoot>(message.payload.clone());
+            let parsed = schema::decode(&message.payload);
             let datafeed_root = match parsed {
                 Ok(root) => root,
                 Err(e) => {

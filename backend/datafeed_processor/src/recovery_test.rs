@@ -86,3 +86,47 @@ async fn ha_processor(pool: PgPool) -> Result<(), sqlx::Error> {
     ));
     Ok(())
 }
+
+#[sqlx::test(migrations = "../shared/migrations")]
+#[ignore = "requires disposable PostgreSQL 18"]
+async fn retains_source_json_with_new_fields_and_enum_values(
+    pool: PgPool,
+) -> Result<(), sqlx::Error> {
+    let mut payload: serde_json::Value = serde_json::from_str(include_str!(
+        "../../shared/tests/fixtures/controller-feed.json"
+    ))
+    .unwrap();
+    let controller = &mut payload["controllers"][0];
+    controller["role"] = serde_json::json!("FutureRole");
+    controller["positions"][0]["starsData"]["extra"] = serde_json::json!({"new": true});
+    sqlx::query(
+        "INSERT INTO datafeed_queue(id,updated_at,payload)
+         VALUES(uuidv7(), '2026-12-26T00:00:15.123456Z', $1)",
+    )
+    .bind(&payload)
+    .execute(&pool)
+    .await?;
+    process_pending_datafeeds(
+        &pool,
+        &RwLock::new(ProcessorStatus::default()),
+        10,
+        &Metrics::default(),
+    )
+    .await
+    .unwrap();
+    let (bytes, callsign, rating): (Vec<u8>, String, String) = sqlx::query_as(
+        "SELECT p.payload_compressed, c.connected_callsign, c.user_rating::text
+         FROM datafeed_payloads p JOIN datafeed_messages m ON m.payload_id = p.id
+         JOIN controller_sessions c ON c.start_time = p.updated_at WHERE c.is_active",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(callsign, "TEST_APP");
+    assert_eq!(rating, "controller1");
+    let decoded = zstd::decode_all(bytes.as_slice()).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&decoded).unwrap(),
+        payload
+    );
+    Ok(())
+}

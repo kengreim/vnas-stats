@@ -445,3 +445,17 @@ async fn ha_webhook_retry(pool: PgPool) -> Result<()> {
     server.abort();
     Ok(())
 }
+
+#[test]
+fn backup_retains_unmodeled_fields_and_new_enum_strings() -> Result<()> {
+    let mut item = poll(0, 0);
+    item.payload = serde_json::from_str(include_str!(
+        "../../../shared/tests/fixtures/controller-feed.json"
+    ))?;
+    let controller = &mut item.payload["controllers"][0];
+    controller["role"] = serde_json::json!("NewRole");
+    controller["positions"][0]["starsData"]["extra"] = serde_json::json!(true);
+    let restored = Poll::decode(&item.encode()?, &item.filename())?;
+    assert_eq!(restored.payload, item.payload);
+    Ok(())
+}

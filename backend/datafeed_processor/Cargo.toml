@@ -18,3 +18,4 @@ axum.workspace = true
 parking_lot.workspace = true
 tokio-util.workspace = true
 opentelemetry.workspace = true
+serde_ignored = "0.1"

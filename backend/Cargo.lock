@@ -506,6 +506,7 @@ dependencies = [
  "opentelemetry",
  "parking_lot",
  "serde",
+ "serde_ignored",
  "serde_json",
  "shared",
  "sqlx",
