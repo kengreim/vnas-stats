@@ -167,7 +167,7 @@ where
 {
     sqlx::query_as::<_, ActiveSessionKey>(
         r"
-        SELECT id, cid, login_time, connected_callsign, callsign_session_id, primary_position_id, position_session_id
+        SELECT artcc_id IS NOT NULL AS enriched, id, cid, login_time, connected_callsign, callsign_session_id, primary_position_id, position_session_id
         FROM controller_sessions
         WHERE is_active = TRUE
         ",
@@ -191,6 +191,7 @@ where
 {
     let user_rating: UserRating = controller.vatsim_data.user_rating.into();
     let requested_rating: UserRating = controller.vatsim_data.requested_rating.into();
+    let opening = crate::enrichment::Opening::from(controller);
     let id = Uuid::now_v7();
 
     sqlx::query(
@@ -211,10 +212,12 @@ where
             connected_callsign,
             primary_position_id,
             callsign_session_id,
-            position_session_id
+            position_session_id,
+            artcc_id, primary_facility_id, role, facility_type, primary_frequency
         )
         VALUES (
-            $1, $2, $3, NULL, NULL, $4, TRUE, $5, $6, $7, $8, $9, $10, $11, $12, $13
+            $1, $2, $3, NULL, NULL, $4, TRUE, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+            $14, $15, $16, $17, $18
         )
         ",
     )
@@ -231,6 +234,11 @@ where
     .bind(controller.primary_position_id.clone())
     .bind(callsign_session_id)
     .bind(position_session_id)
+    .bind(opening.artcc_id)
+    .bind(opening.primary_facility_id)
+    .bind(opening.role)
+    .bind(opening.facility_type)
+    .bind(opening.primary_frequency)
     .execute(executor)
     .await
     .map_err(QueryError::from)?;
@@ -283,6 +291,7 @@ where
 pub async fn complete_controller_sessions<'e, E>(
     executor: E,
     ids: &[Uuid],
+    reasons: &[&str],
     ended_at: DateTime<Utc>,
 ) -> Result<u64, QueryError>
 where
@@ -295,12 +304,15 @@ where
             is_active = FALSE,
             end_time = $2,
             duration = $2 - start_time,
-            last_seen = $2
-        WHERE id = ANY($1)
+            last_seen = $2,
+            close_reason = closed.reason
+        FROM unnest($1::uuid[], $3::text[]) AS closed(session_id, reason)
+        WHERE id = closed.session_id
         ",
     )
     .bind(ids)
     .bind(ended_at)
+    .bind(reasons)
     .execute(executor)
     .await
     .map_err(QueryError::from)?;
