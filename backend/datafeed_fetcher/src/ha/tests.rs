@@ -391,6 +391,64 @@ async fn ha_critical_alert_and_automatic_release(pool: PgPool) -> Result<()> {
 }
 
 #[sqlx::test(migrations = "../shared/migrations")]
+#[ignore = "requires disposable PostgreSQL 18"]
+async fn stale_live_and_recovered_polls_do_not_block_publication(pool: PgPool) -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let spool = Spool::open(dir.path().into()).await?;
+    let store = InMemory::new();
+    sqlx::query("INSERT INTO datafeed_payloads VALUES (uuidv7(), $1, ''::bytea, 0, 'zstd', $1)")
+        .bind(at(0))
+        .execute(&pool)
+        .await?;
+    let mut primary = claim(&pool).await?;
+    let late = poll(15, -600);
+    spool.save(&late).await?;
+    assert!(primary.drain(&spool, &store, STRICT).await?);
+    assert!(allowed(&pool).await?);
+
+    let backup = poll(30, -120);
+    put(&store, &backup).await?;
+    put(&store, &poll(45, 40)).await?;
+    put(&store, &poll(61, 60)).await?;
+    spool.save(&poll(60, 60)).await?;
+    assert!(primary.drain(&spool, &store, STRICT).await?);
+    assert!(allowed(&pool).await?);
+    assert_eq!(spool.files().await?.len(), 0);
+    let queued: Vec<(Uuid, DateTime<Utc>)> =
+        sqlx::query_as("SELECT id,updated_at FROM datafeed_queue ORDER BY created_at")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(queued.len(), 4);
+    assert_eq!(queued[0], (late.id, at(-600)));
+    assert_eq!(queued[1], (backup.id, at(-120)));
+    assert_eq!(queued[3].1, at(60));
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT $1 = ANY(recovered_poll_ids) AND recovered_count=2 AND published_at IS NOT NULL
+         FROM datafeed_recoveries"
+        )
+        .bind(backup.id)
+        .fetch_one(&pool)
+        .await?
+    );
+
+    // Reconciliation still refuses two different staged documents for one timestamp.
+    let mut conflict = poll(75, -120);
+    conflict.payload["extra"] = serde_json::json!("different");
+    spool.save(&conflict).await?;
+    let error = primary.drain(&spool, &store, STRICT).await.unwrap_err();
+    assert!(error.to_string().contains("conflicting payloads"));
+    assert_eq!(spool.files().await?.len(), 1);
+    assert_eq!(
+        sqlx::query_scalar::<_, DateTime<Utc>>("SELECT last_poll FROM datafeed_ingestion")
+            .fetch_one(&pool)
+            .await?,
+        at(60)
+    );
+    Ok(())
+}
+
+#[sqlx::test(migrations = "../shared/migrations")]
 #[ignore = "requires disposable PostgreSQL 18 and loopback"]
 async fn ha_webhook_retry(pool: PgPool) -> Result<()> {
     use axum::{Json, routing::post};
